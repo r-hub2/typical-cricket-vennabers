@@ -353,16 +353,18 @@ are not deviations of a reference (no D entry), and NEWS lists each one under
 - **Extended-precision row sums in multiclass (vennabers 1.0.0, corrected in
   1.1.0).** The one-vs-one pair score, the one-vs-rest normalization and the
   one-vs-one coupling summed rows with `rowSums()`, which adds in 80-bit
-  `long double` on x86_64 Linux and Windows. The reference adds binary64
-  values from left to right (NumPy row sums of up to seven columns). Double
-  rounding could put a pair score one bit away from the reference's and on
+  `long double` on x86_64 (Linux, Windows and Intel Macs). The reference adds
+  binary64 values from left to right (NumPy row sums of up to seven columns).
+  Double rounding could put a pair score one bit away from the reference's and on
   the other side of a calibration knot, which breaks parity by far more than
   `1e-10`; fit and predict on one platform stayed consistent. All multiclass
   row totals now add binary64 columns from left to right. On macOS arm64,
   where the fixtures and counter-comparisons are checked, results are bitwise
-  unchanged; the x86_64 effect is derived, not reproduced. From eight classes
-  on, NumPy sums rows pairwise, so normalization and coupling can still
-  differ from the reference in the last bit, inside the tolerance. Evidence:
+  unchanged. On all three x86_64 platforms the archive comparison with 1.0.0
+  shows changed multiclass results; a pair score crossing a knot is derived,
+  not reproduced. From eight classes on, NumPy sums rows pairwise, so
+  normalization and coupling can still differ from the reference in the last
+  bit, inside the tolerance. Evidence:
   `test-multiclass-binary64.R`.
 
 ## Outside the agreed scope

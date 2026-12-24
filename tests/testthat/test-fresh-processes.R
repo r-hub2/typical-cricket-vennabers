@@ -31,7 +31,8 @@ testthat::test_that("a fresh process reports its failure output and receives its
   # Unattached, vennabers still resolves to the copy under test, even past base R's own library.
   testthat::expect_success(run_vennabers_process(c(
     "stopifnot(!'vennabers' %in% loadedNamespaces())",
-    "paths <- c(.Library.site, .Library)",
+    # .libPaths() keeps .Library where it was passed and appends the site library.
+    "paths <- c(.Library, .Library.site)",
     paste0("stopifnot(identical(.libPaths(), unique(normalizePath(c(", deparse(vennabers_test_library()),
       ", paths[dir.exists(paths)]), winslash = '/'))))"),
     "loadNamespace('vennabers')"), libraries = .Library, attach = FALSE))
