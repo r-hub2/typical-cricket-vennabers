@@ -1,5 +1,14 @@
+# TRUE for a call to tune(), with or without a namespace. Base R, because
+# .validate_moderation() names this and also serves the manual functions.
+.is_tune <- function(x) {
+  if (!is.call(x)) return(FALSE)
+  called <- x[[1L]]
+  if (is.call(called) && identical(called[[1L]], quote(`::`))) called <- called[[3L]]
+  identical(called, quote(tune))
+}
+
 .tune_id <- function(x) {
-  if (!rlang::is_call(x, "tune")) return(NULL)
+  if (!.is_tune(x)) return(NULL)
   if (length(x) != 2L || !is.character(x[[2L]]) || length(x[[2L]]) != 1L ||
       is.na(x[[2L]]) || !nzchar(x[[2L]])) {
     stop("Calibration tune() placeholders need one explicit nonempty ID.", call. = FALSE)
@@ -97,10 +106,10 @@
   if (identical(search$method, "grid")) {
     return(.validate_grid_search(search, ids, workflow, seed, label, require_resamples))
   }
-  .validate_bayes_search(search, ids, workflow, label, require_resamples)
+  .validate_bayes_search(search, ids, workflow, seed, label, require_resamples)
 }
 
-.validate_bayes_search <- function(search, ids, workflow, label, require_resamples = TRUE) {
+.validate_bayes_search <- function(search, ids, workflow, seed, label, require_resamples = TRUE) {
   .tuning_names(search, c("method", "initial", "iter", "param_info", "resamples", "primary_metric",
                           "report_metrics", "control"), paste0("tuning$", label))
   .validate_choice(search$method, "bayes", paste0("tuning$", label, "$method"))
@@ -122,7 +131,12 @@
   if (search$initial <= nrow(search$param_info)) {
     stop("Bayes `tuning$", label, "$initial` must exceed the number of tuned parameters.", call. = FALSE)
   }
-  if (is.null(search$control)) search$control <- tune::control_bayes()
+  if (is.null(search$control)) {
+    # Draw the search seed under the constructor's seed, so the same seed= gives
+    # the same search in any session; seed = NULL keeps tune's own draw.
+    draw <- function() tune::control_bayes(save_pred = TRUE, seed = sample.int(10^5, 1L))
+    search$control <- if (is.null(seed)) draw() else .with_seed(seed, draw())
+  }
   control <- search$control
   if (!inherits(control, "control_bayes") || !isTRUE(control$save_pred) ||
       !identical(control$uncertain, Inf) || !.is_count(control$seed, 0, Inf) ||
@@ -255,10 +269,11 @@
     tuning_plan = .model_tuning_plan(settings, counter, pairs, pair_grid_id))
 }
 
-.choose_model <- function(workflow, data, domain, settings, tuning_plan, path_id = NULL) {
+# `role` ("source" or "full") decides which settings a model trains with; the
+# path ID only labels its record, since a caller may name a fold like the full model.
+.choose_model <- function(workflow, data, domain, settings, tuning_plan, role, path_id) {
   if (!is.null(tuning_plan$pairs)) {
-    scope <- if (identical(path_id, "Full1")) "full" else "source"
-    values <- tuning_plan$pairs[[domain$pair_id]][[scope]]
+    values <- tuning_plan$pairs[[domain$pair_id]][[role]]
     return(list(workflow = tune::finalize_workflow(workflow, values),
       diagnostics = list(chosen = tuning_plan$pair_grid_id, selected = values,
                          pair_id = domain$pair_id, fold_id = path_id)))
@@ -335,9 +350,6 @@
        diagnostics = result$diagnostics)
 }
 
-#' Inspect classification or regression grid selection after fitting
-#' @param object A fitted calibrated workflow.
-#' @return Search configuration, candidate scores, selected values, plans, and data roles.
 #' @export
 venn_abers_tuning <- function(object) {
   state <- if (inherits(object, "vennabers_fit")) object else workflows::extract_fit_engine(object)

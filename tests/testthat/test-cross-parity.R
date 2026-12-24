@@ -1,6 +1,6 @@
 testthat::test_that("cross-parity", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 fixture <- function(name) {
   path <- file.path("extdata", paste0("cross-", name, ".csv"))

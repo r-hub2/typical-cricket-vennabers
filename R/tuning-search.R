@@ -33,7 +33,7 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
     } else {
       data <- .calibrated_fit_data(x, y, candidate$workflow, outcome, candidate$parameters)
       seed <- candidate$parameters$requested$seed
-      if (!is.null(seed)) withr::local_seed(seed)
+      if (!is.null(seed)) .local_seed(seed)
       .fit_calibrated_components(candidate$workflow, data, outcome,
         candidate$parameters, candidate$tuning_plan)
     }
@@ -131,6 +131,25 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
        reused_base_fits = 0L)
 }
 
+# Runs one native inner search with its own progress state and, unless the
+# user's control asks for verbose output, without console output.
+#
+# tune keeps its issue catalog in a shared environment that an outer
+# fit_resamples() or tune_*() run also uses: a nested tune_grid() logs its notes
+# into the outer catalog, and tune_bayes() resets that catalog on exit. Each
+# inner search starts from an empty state, and the outer state is restored
+# afterwards. tune prints the catalog through cli conditions (an alert per new
+# note and a summary bar) that suppressMessages() does not catch, so they are
+# muffled here. The notes stay in the native results.
+.inner_search <- function(expr, verbose = FALSE) {
+  rlang::local_bindings(progress_env = NULL, progress_catalog = NULL,
+    progress_active = FALSE, progress_started = FALSE,
+    .env = utils::getFromNamespace("tune_env", "tune"))
+  if (verbose) return(expr)
+  withCallingHandlers(suppressMessages(expr),
+    cli_message = function(condition) invokeRestart("cli_message_handled"))
+}
+
 .grid_select <- function(search, data, outcome, event_level, classification,
                          candidate_plan, label, counter) {
   # yardstick caches column selections in tune's shared progress environment.
@@ -162,7 +181,7 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
     if (inherits(state, "vennabers_fit")) list(decision = state$tuning$models) else
       list(decision = NULL)
   }
-  result <- tryCatch(suppressMessages(suppressWarnings(tune::tune_grid(
+  result <- tryCatch(.inner_search(suppressWarnings(tune::tune_grid(
     .grid_proxy_workflow(data, outcome, event_level, classification,
                          candidates_with_values, candidate_plan, counter),
     resamples = plan$rset,
@@ -171,7 +190,7 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
       type = "character", values = candidates$id,
       label = c(candidate_id = "Candidate"))),
     metrics = native_metrics,
-    control = control))), error = identity)
+    control = control)), verbose = isTRUE(control$verbose)), error = identity)
   if (inherits(result, "error")) stop("Native ", label, " grid failed: ",
                                       conditionMessage(result), call. = FALSE)
   for (option in intersect(c("m", "epsilon"), names(search$ids))) {
@@ -305,17 +324,21 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
 # One continuation step as one outcome: "failed" (tune_bayes raised),
 # "repeated" (no new candidate), "excluded" (tune_bayes dropped a proposal that
 # failed on every resample), or "evaluated" (scored rows of the new iteration).
-# Messages are kept as notes when tune_bayes left no native notes for the step.
-.bayes_step <- function(name, ledger, run, fit_log, score, plans) {
+# When tune_bayes left no native notes for the step, its messages and warnings
+# and the errors of the proxy's failed fits are kept as notes instead. With a
+# verbose control, messages are kept and also reach the console.
+.bayes_step <- function(name, ledger, run, fit_log, score, plans, verbose = FALSE) {
   fit_log$fits <- list()
   messages <- character()
   keep <- function(restart) function(condition) {
     messages <<- c(messages, trimws(conditionMessage(condition)))
-    invokeRestart(restart)
+    if (!is.null(restart)) invokeRestart(restart)
   }
-  result <- tryCatch(withCallingHandlers(run(ledger$native),
-    message = keep("muffleMessage"), warning = keep("muffleWarning")), error = identity)
-  logged <- .note_rows(name, note = unique(messages))
+  result <- tryCatch(.inner_search(withCallingHandlers(run(ledger$native),
+    message = keep(if (!verbose) "muffleMessage"), warning = keep("muffleWarning")),
+    verbose = verbose), error = identity)
+  errors <- unique(stats::na.omit(vapply(fit_log$fits, `[[`, "", "error")))
+  logged <- .note_rows(name, note = unique(c(messages, errors)))
   if (inherits(result, "error")) return(list(kind = "failed", error = conditionMessage(result), notes = logged))
   after <- if (".iter" %in% names(ledger$native)) max(ledger$native$.iter) else 0L
   rows <- which(result$.iter > after)
@@ -327,7 +350,6 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
     return(list(kind = "repeated", values = values, notes = notes))
   }
   if (!length(rows)) {
-    errors <- unique(stats::na.omit(vapply(fit_log$fits, `[[`, "", "error")))
     return(list(kind = "excluded", notes = notes, scored = .excluded_candidates(values,
       paste(c("All resamples failed", errors), collapse = " | "), plans)))
   }
@@ -390,9 +412,11 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
   native_metrics <- if (inherits(search$primary_metric, "class_metric"))
     yardstick::metric_set(search$primary_metric, yardstick::brier_class) else yardstick::metric_set(search$primary_metric)
   grid_control <- tune::control_grid(save_pred = TRUE, allow_par = FALSE,
-    event_level = event_level, extract = control$extract, parallel_over = NULL)
-  initial <- tryCatch(suppressMessages(suppressWarnings(tune::tune_grid(proxy, resamples = plan$rset,
-    grid = initial_grid, param_info = params, metrics = native_metrics, control = grid_control))), error = identity)
+    event_level = event_level, extract = control$extract, parallel_over = NULL,
+    verbose = isTRUE(control$verbose))
+  initial <- tryCatch(.inner_search(suppressWarnings(tune::tune_grid(proxy, resamples = plan$rset,
+    grid = initial_grid, param_info = params, metrics = native_metrics, control = grid_control)),
+    verbose = grid_control$verbose), error = identity)
   if (inherits(initial, "error")) stop("Native ", label, " Bayes initialization failed: ", conditionMessage(initial), call. = FALSE)
   score <- function(result, values) {
     candidates <- .bayes_candidate_columns(values)
@@ -436,7 +460,8 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
     run <- function(valid) tune::tune_bayes(proxy, resamples = plan$rset, initial = valid, iter = 1L,
       param_info = params, metrics = native_metrics, control = step_control)
     name <- paste0("step_", i)
-    step <- .bayes_step(name, ledger, run, fit_log, score, plans)
+    step <- .bayes_step(name, ledger, run, fit_log, score, plans,
+      verbose = isTRUE(control$verbose) || isTRUE(control$verbose_iter))
     ledger <- .bayes_record(ledger, name, step)
     if (step$kind == "repeated") {
       reason <- "repeated_candidate"

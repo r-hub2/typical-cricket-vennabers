@@ -2,6 +2,7 @@ test-binary-ensemble-processes.R
 test-binary-ensemble.R
 test-binary-grid.R
 test-cross-multiclass-workflow.R
+test-fresh-processes.R
 test-frozen-multiclass-processes.R
 test-frozen-multiclass-regression.R
 test-frozen-processes.R
@@ -40,6 +41,7 @@ test-postprocessing-bayes.R
 test-postprocessing-grid-processes.R
 test-postprocessing-grid.R
 test-reference-splits.R
+test-registration-processes.R
 test-regression-bayes.R
 test-regression-ensemble-processes.R
 test-regression-ensemble.R

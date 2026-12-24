@@ -7,7 +7,7 @@
   for (name in names(sizes)) {
     size <- sizes[[name]]
     if (is.null(size)) next
-    if (rlang::is_call(size, "tune")) {
+    if (.is_tune(size)) {
       stop("`", name, "` cannot be tuned; supply a fixed proportion or row count.", call. = FALSE)
     }
     if (!.is_proportion(size) && !.is_count(size)) {

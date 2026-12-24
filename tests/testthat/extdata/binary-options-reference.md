@@ -12,17 +12,23 @@ rather than matching seeds in different languages, define parity.
 The oracle is Python `venn-abers` **1.5.4**, commit
 `0e7b4bc575ce230134576ba1c76688d46bf99ac7`. Module/sdist identities, actual
 dependency versions, input and fixture SHA-256 hashes, and case coverage are
-in `binary-options-environment.json`. Generation verifies the module hash.
-Regenerate in the pinned environment from the checkout:
+in `binary-options-environment.json`, which also names the generator.
+Generation verifies the module hash. The generator,
+`tools/generate-binary-options-fixtures.py` in the source repository, reads the
+cross inputs and `cross-environment.json` from its output directory, so run
+`tools/generate-cross-fixtures.py` into the same directory first (see
+[cross-reference.md](cross-reference.md)). From the repository root:
 
 ```sh
-python tools/generate-binary-options-fixtures.py
+uv run --no-project --python 3.14.6 --with venn-abers==1.5.4 \
+  --with numpy==2.5.2 --with scipy==1.18.1 --with pandas==3.0.5 \
+  --with scikit-learn==1.9.0 \
+  python -I tools/generate-binary-options-fixtures.py <out>
 ```
 
-The original generator is preserved at Git commit `37f3def` as
-`tools/generate-binary-options-fixtures.py`; its original output directory
-was `inst/extdata`. The unchanged fixtures now live in `tests/testthat/extdata`.
-Generator/tool restoration for a fresh checkout belongs to v1.0 ticket 19.
+In the recorded environment it reproduces both stored files byte for byte.
+`tools/RELEASE.md` ("Parity fixture generators (1.x)") describes the full
+rerun and the review of a new reference release.
 
 The generator drives the actual `VennAbersCV.predict_proba` model-backed
 classification merger with table predictors, matched fold models,
@@ -31,9 +37,11 @@ same merger supply the Inductive Brier oracle. This is a version-specific
 research harness, not a public manual Python Brier API or public one-fold R
 Cross API. Manual Brier selection in R is an intentional extension.
 
-Installed-package R tests compare both public fits/predict methods, class
-decisions, and fold details against these stored results at maximum absolute
-error `1e-10`, without relative tolerance. They also reconstruct both Cross
+Installed-package R tests compare both public fits/predict methods and fold
+details against these stored results at maximum absolute error `1e-10`,
+without relative tolerance. Class decisions are compared with the stored
+points at `>= 0.5` wherever those are not tied at 1/2; for ties see
+"Deliberate parity boundaries". The tests also reconstruct both Cross
 aggregates from the public table, verify unchanged endpoints, match reversed
 fold columns, and check finite probabilities and ordered endpoints. Separate
 hand-worked cases check Brier points `3/8`, `1/2`, `5/8`, and equal-weight
@@ -45,11 +53,12 @@ to select either original class as the event, for both losses and all four
 precision settings. Unrounded endpoints use the pinned example; Brier points
 and the single balanced knots after rounding are independently hand-worked.
 At negative precision both orientations round to zero, so calibrated results
-need not be complements. Classes are checked against the expected points,
-including an exact 0.5. A 1,024-fold public Cross check uses constant nine-row
-folds: `(9/10, 1)` gives Log `10/11` and Brier `181/200`; `(0, 1/10)` gives
-Log `1/11` and Brier `19/200`. These exact reductions check underflow stability
-through the installed public API without using the defective Python products.
+need not be complements. Classes are checked against these hand-worked points,
+including an exact 0.5; that is the R rule, not parity with the reference. A
+1,024-fold public Cross check uses constant nine-row folds: `(9/10, 1)` gives
+Log `10/11` and Brier `181/200`; `(0, 1/10)` gives Log `1/11` and Brier
+`19/200`. These exact reductions check underflow stability through the
+installed public API without using the defective Python products.
 
 ## Deliberate parity boundaries
 
@@ -60,6 +69,14 @@ such decimal boundaries. Tests compare calibration with native R rounding
 directly, separately from the comparable Python fixtures; no global tolerance
 is relaxed. Exactly representable halfway values `.125` and `.375` also
 exercise R's ties-to-even behavior. New predictions remain unrounded.
+
+Class decisions at an exact point of 1/2 are no parity statement. 811 of the
+11,476 fold rows are such ties. Inductive R gives exactly 0.5 and the event at
+all of them; the stored reference point is just below 0.5 at 89 (Log) and 71
+(Brier), which means the other class. In the 2,080 combined rows, 2 Brier
+points of the reference are below 0.5 at a tie. Cross averages rounded values,
+so R does not guarantee the class of an exact Cross tie either. See "Exact
+one-half ties in binary class decisions" in `inst/PARITY.md`.
 
 The pinned Python product merger's underflow defects are documented in
 `cross-reference.md`. Its unstable values are not oracles; production R
@@ -79,15 +96,8 @@ standalone examples. `R CMD check --as-cran --no-manual` finished with
 `Status: OK` (zero errors, warnings, or NOTEs). The new binary option fixtures
 had maximum absolute error `3.330669e-16`. R syntax and Rd parsing also passed.
 
-The gate ran inside a sandbox denying networking and Python execution:
-
-```sh
-ACCEPTANCE_OUTPUT_DIR=.scratch/binary-options-acceptance \
-  /usr/bin/sandbox-exec \
-  -p '(version 1)(allow default)(deny network*)(deny process-exec (regex #".*/python[^/]*$"))' \
-  /opt/homebrew/opt/r/bin/Rscript --vanilla tools/acceptance.R
-```
-
-Local logs and environment records are retained in that ignored directory;
-the console log is `.scratch/binary-options-acceptance.log`. This is local
-ARM evidence, not a claim that the hosted OS/R-version matrix has run.
+The gate ran the acceptance script of that time under `sandbox-exec` with a
+profile denying networking and Python execution:
+`(version 1)(allow default)(deny network*)(deny process-exec (regex #".*/python[^/]*$"))`.
+Its logs stayed local. This is local ARM evidence, not a claim that the hosted
+OS/R-version matrix has run.

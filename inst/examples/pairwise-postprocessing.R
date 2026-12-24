@@ -1,6 +1,6 @@
 # Class pairs (pair_N) and inner B/P model/postprocessor pairs are different:
 # each class pair owns its VA folds, and each VA fold retains its own B/P paths.
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 packages <- c("vennabers", "workflows", "recipes", "rsample", "tune", "yardstick", "tailor", "probably")
 if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
   library(vennabers)

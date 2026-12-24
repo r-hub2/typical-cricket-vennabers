@@ -1,5 +1,5 @@
 testthat::test_that("pairwise postprocessing agrees with independent binary fits before coupling", {
-  for (pkg in c("workflows", "recipes", "rsample", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   reference <- pairwise_reference("va_post_pair_reference")
   d <- data.frame(x = sin(1:240), row_id = 1:240,
     truth = factor(rep(c("z", "a", "b", "four", "z", "a"), 40),
@@ -63,7 +63,7 @@ testthat::test_that("pairwise postprocessing agrees with independent binary fits
 })
 
 testthat::test_that("pair-local diagnostics retain encoded identities and unequal inner plans", {
-  for (pkg in c("workflows", "recipes", "rsample", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   raw <- data.frame(x = sin(1:240), truth = factor(rep(c("class", "a b", "a.b", "class"), 60),
     levels = c("class", "a b", "a.b")))
   names(raw) <- c("input value", ".pred_class")

@@ -1,6 +1,6 @@
 testthat::test_that("inductive-regression", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 close_regression <- function(actual, expected, scale = 1) {
   stopifnot(identical(dim(actual), dim(expected)),
@@ -42,28 +42,28 @@ for (epsilon in c(1 / 3, 2 / 3 - 1e-12, 2 / 3, 2 / 3 + 1e-12)) {
 for (bad in list(NULL, TRUE, FALSE, "1", NA_real_, NaN, Inf, -Inf, 1i,
                  factor(1), list(1), matrix(1), structure(1, class = "Date"),
                  numeric(), c(1, 2), 0, -1, 1.5, 3)) {
-  expect_error(venn_abers_regression(1:5, 1:5, m = bad), "m")
+  expect_error(venn_abers_regression(1:5, 1:5, m = bad), "`m` must be")
 }
 for (bad in list(NULL, TRUE, "0.5", NA_real_, NaN, Inf, -Inf, .5i,
                  factor(.5), list(.5), matrix(.5), numeric(), c(.4, .5),
                  0, -1, 1, 1.1, 1 / 3 - 1e-12)) {
   expect_error(venn_abers_regression(1:5, 1:5, epsilon = bad),
-               if (identical(bad, 1 / 3 - 1e-12)) "m" else "epsilon")
+               if (identical(bad, 1 / 3 - 1e-12)) "`m` must be a whole number with 1 <= m" else "`epsilon` must be one number strictly between 0 and 1.")
 }
-expect_error(venn_abers_regression(1:4, 1:4, epsilon = .9), "m")
-expect_error(venn_abers_regression(1:5, 1:5, m = 1, epsilon = .5), "only one")
-expect_error(venn_abers_regression(1:5, 1:5, m = 1, epsilon = NULL), "only one")
-expect_error(venn_abers_regression(1:2, 1:2), "three")
-expect_error(venn_abers_regression(numeric(), numeric()), "nonzero")
-expect_error(venn_abers_regression(1:3, 1:4), "same")
-expect_error(venn_abers_regression(1:3, 1:3, precision = 2), "unsupported")
-expect_error(predict(fit, 0, type = "class"), "unsupported")
+expect_error(venn_abers_regression(1:4, 1:4, epsilon = .9), "`m` must be a whole number with 1 <= m <= floor((k - 1) / 2)")
+expect_error(venn_abers_regression(1:5, 1:5, m = 1, epsilon = .5), "Supply only one of `m` and `epsilon`.")
+expect_error(venn_abers_regression(1:5, 1:5, m = 1, epsilon = NULL), "Supply only one of `m` and `epsilon`.")
+expect_error(venn_abers_regression(1:2, 1:2), "at least three calibration observations are required.")
+expect_error(venn_abers_regression(numeric(), numeric()), "`truth` and `prediction` must have the same nonzero length.")
+expect_error(venn_abers_regression(1:3, 1:4), "`truth` and `prediction` must have the same nonzero length.")
+expect_error(venn_abers_regression(1:3, 1:3, precision = 2), "`...` must be empty; unsupported fit argument.")
+expect_error(predict(fit, 0, type = "class"), "`...` must be empty; unsupported prediction argument.")
 for (bad in list(NULL, TRUE, "1", factor(1:3), list(1:3), matrix(1:3),
                  data.frame(x = 1:3), 1i, structure(1:3, class = "Date"),
                  c(NA, 1, 2), c(NaN, 1, 2), c(Inf, 1, 2), c(-Inf, 1, 2))) {
-  expect_error(venn_abers_regression(bad, 1:3), "truth")
-  expect_error(venn_abers_regression(1:3, bad), "prediction")
-  expect_error(predict(fit, bad), "newdata")
+  expect_error(venn_abers_regression(bad, 1:3), "`truth` must be a numeric vector of finite values.")
+  expect_error(venn_abers_regression(1:3, bad), "`prediction` must be a numeric vector of finite values.")
+  expect_error(predict(fit, bad), "`newdata` must be a numeric vector of finite values.")
 }
 
 # Zero weights with nonconstant truth: the gap separates two flat isotonic blocks.
@@ -132,14 +132,11 @@ stopifnot(identical(serialize(fit, NULL), before))
 local({
   input <- tempfile(fileext = ".rds")
   output <- tempfile(fileext = ".rds")
-  script <- tempfile(fileext = ".R")
-  on.exit(unlink(c(input, output, script)))
+  on.exit(unlink(c(input, output)))
   saveRDS(list(fit = fit, newdata = c(1, 0, -1)), input)
-  writeLines(c(paste0(".libPaths(", deparse(.libPaths()[1L]), ")"),
-               "library(vennabers)", "args <- commandArgs(TRUE)",
-               "x <- readRDS(args[1L])", "saveRDS(predict(x$fit, x$newdata), args[2L])"), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script), shQuote(input), shQuote(output)))
-  stopifnot(status == 0, identical(readRDS(output), predict(fit, c(1, 0, -1))))
+  run_vennabers_process(c("args <- commandArgs(TRUE)", "x <- readRDS(args[1L])",
+    "saveRDS(predict(x$fit, x$newdata), args[2L])"), args = c(input, output), libraries = .Library)
+  stopifnot(identical(readRDS(output), predict(fit, c(1, 0, -1))))
 })
 
   testthat::expect_true(TRUE)

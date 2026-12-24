@@ -1,6 +1,6 @@
 testthat::test_that("CORP reliability diagrams and Brier score decompositions", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 error <- function(expr, pattern) {
   result <- tryCatch({force(expr); NULL}, error = identity)
   stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
@@ -103,7 +103,7 @@ corp_decomposition_plot(truth, probability, ylim = c(0, 2))
 assert_conditions(identical(graphics::par("usr")[4], 2))
 
 # A failing draw restores the grid as well.
-error(corp_plot(truth, probability, band = "none", ylim = "bad"), "ylim")
+error(corp_plot(truth, probability, band = "none", ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
 # Inputs follow the scoring contract and its messages, without `na.rm`.
@@ -229,11 +229,10 @@ first <- corp_plot(events, values, replicates = 199, seed = 4)
 assert_conditions(identical(get(".Random.seed", envir = globalenv()), state), identical(RNGkind(), kind),
                   identical(corp_plot(events, values, replicates = 199, seed = 4), first),
                   !identical(corp_plot(events, values, replicates = 199, seed = 5)[bands], first[bands]))
-saved <- get(".Random.seed", envir = globalenv())
 rm(".Random.seed", envir = globalenv())
 corp_plot(events, values, replicates = 199, seed = 4)
 absent <- !exists(".Random.seed", envir = globalenv(), inherits = FALSE)
-assign(".Random.seed", saved, envir = globalenv())
+set.seed(99)
 assert_conditions(absent)
 curves <- corp_plot(truth, probability, replicates = 199, seed = 4)
 own <- curves[curves$class == "a", columns]
@@ -248,6 +247,46 @@ unseeded <- corp_plot(events, values, replicates = 199)
 assert_conditions(!identical(get(".Random.seed", envir = globalenv()), state),
                   identical(unseeded$seed, rep(NA_integer_, 60L)),
                   identical(unseeded[bands], first[bands]))
+
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("the CORP band and its legend stay together under panel.first", {
+library(vennabers)
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
+grDevices::pdf(NULL)
+on.exit(grDevices::dev.off())
+grDevices::dev.control("enable")
+# The device's display list names the graphics routines a plot called, in order.
+# Only the legend writes text() here, only the band draws a polygon(), and
+# plot() draws the step with plotXY.
+recorded <- function(expr) {
+  force(expr)
+  calls <- vapply(grDevices::recordPlot()[[1L]], function(call) {
+    routine <- call[[2L]][[1L]]
+    if (is.null(routine$name)) "" else routine$name
+  }, "")
+  calls[calls %in% c("C_plot_new", "C_polygon", "C_abline", "C_plotXY", "C_text")]
+}
+events <- c(0, 0, 1, 0, 1, 1)
+values <- c(.1, .3, .4, .6, .7, .9)
+step <- c("C_plotXY", "C_abline")
+
+# The user's drawing comes first, on the new plot, then the band over it.
+assert_conditions(
+  identical(recorded(corp_plot(events, values, replicates = 20, seed = 1)),
+            c("C_plot_new", "C_polygon", step, "C_text")),
+  identical(recorded(corp_plot(events, values, replicates = 20, seed = 1, panel.first = abline(h = .5))),
+            c("C_plot_new", "C_abline", "C_polygon", step, "C_text")),
+  identical(recorded(corp_plot(events, values, band = "none", panel.first = abline(h = .5))),
+            c("C_plot_new", "C_abline", step)))
+
+# A quoted call is evaluated again in every class panel.
+truth <- factor(c("a", "a", "b", "a", "b", "b"))
+shares <- cbind(a = 1 - values, b = values)
+assert_conditions(
+  identical(recorded(corp_plot(truth, shares, replicates = 20, seed = 1, panel.first = quote(abline(h = .5)))),
+            rep(c("C_plot_new", "C_abline", "C_polygon", step, "C_text"), 2L)))
 
   testthat::expect_true(TRUE)
 })

@@ -1,14 +1,12 @@
-testthat::test_that("frozen-evaluation", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
-packages <- c("parsnip", "workflows", "hardhat", "rsample", "recipes", "tune", "yardstick", "nnet",
-              "rlang", "tibble", "withr", "generics", "tidyselect")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
+testthat::test_that("frozen-evaluation", {
+  skip_if_no_integration("nnet", "tune", "yardstick")
   # Native tidymodels evaluation trains the complete base workflows. Frozen adoption
   # then calibrates each returned workflow on separate calibration rows, which
   # neither the outer analysis nor the outer assessment data contain.
-  post_available <- all(vapply(c("tailor", "probably", "mgcv"), requireNamespace, logical(1), quietly = TRUE))
+  post_available <- packages_available("tailor", "probably", "mgcv")
   guards <- list(c("stats", "glm.fit"), c("stats", "lm.fit"), c("nnet", "multinom"),
                  c("workflows", "fit.workflow"), c("recipes", "prep.recipe"))
   if (post_available) guards <- c(guards, list(c("tailor", "fit.tailor"), c("mgcv", "gam")))
@@ -135,7 +133,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
     }
     guard(FALSE)
   }
-})
 
+  skip_if_no_packages("tailor", "probably", "mgcv")
   testthat::expect_true(TRUE)
 })

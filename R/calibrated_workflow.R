@@ -46,6 +46,16 @@ calibrated_workflow <- function(workflow, outcome, ..., predictors = NULL,
   .integration_packages()
   if (!is.null(tuning)) .tuning_packages()
   postprocessing <- .validate_postprocessing(postprocessing)
+  # The full composition re-plans B/P on F, which is always larger than the Q a
+  # static plan is bound to; reject before any source composition is trained.
+  if (prediction_model == "full" && !is.null(postprocessing$splits) && !is.function(postprocessing$splits)) {
+    provider <- if (postprocessing$strategy == "holdout") "rsample::initial_split(data, prop = 0.75)" else
+      "rsample::vfold_cv(data, v = 3)"
+    stop("`prediction_model = 'full'` fits an additional B/P composition on all local rows, ",
+         "so a static `postprocessing$splits` plan cannot bind to it. Supply a provider function of the local data, ",
+         "e.g. `function(data) ", provider, "`, or use `postprocessing$",
+         if (postprocessing$strategy == "holdout") "prop" else "v", "`.", call. = FALSE)
+  }
   mode <- .validate_base_workflow(workflow, outcome, classification, allow_tune = !is.null(tuning),
                                   postprocessing = postprocessing)
   if (!is.null(postprocessing)) workflow <- .postprocessing_workflow(workflow, postprocessing)
@@ -170,13 +180,20 @@ calibrated_workflow <- function(workflow, outcome, ..., predictors = NULL,
 # on resample data, so their split plans must be providers or proportions.
 .validate_tuning_compatibility <- function(tuning, splits, postprocessing, sized,
                                            training_size, calibration_size, pairwise) {
-  resampled <- !is.null(tuning$calibration) || identical(tuning$strategy, "joint") && !is.null(tuning$model)
-  if (pairwise && identical(tuning$strategy, "joint") && !is.null(tuning$model) &&
-      !is.null(splits) && !is.function(splits)) {
+  joint_model <- identical(tuning$strategy, "joint") && !is.null(tuning$model)
+  resampled <- !is.null(tuning$calibration) || joint_model
+  static <- !is.null(splits) && !is.function(splits)
+  if (pairwise && joint_model && static) {
     stop("Pairwise joint model selection requires local pair plan providers, not fixed plans.", call. = FALSE)
   }
-  if (!is.null(tuning$calibration) && !is.null(splits) && !is.function(splits)) {
+  if (!is.null(tuning$calibration) && static) {
     stop("Calibration grid selection requires a local `splits` provider function or NULL.", call. = FALSE)
+  }
+  # Nested candidates would otherwise fall back to the default v or calibration_prop.
+  if (joint_model && static) {
+    stop("Joint model selection requires a local `splits` provider function or NULL. ",
+         "Wrap the plan in a function of the data, e.g. `function(data) rsample::vfold_cv(data, v = 3)`, ",
+         "or leave `splits` NULL and use `v` or `calibration_prop`.", call. = FALSE)
   }
   # A static B/P plan cannot bind to resample data.
   if (resampled && !is.null(postprocessing$splits) && !is.function(postprocessing$splits)) {
@@ -203,10 +220,28 @@ predict.vennabers_workflow <- function(object, new_data, ...) {
   outcome
 }
 
+# workflows exports no case-weights getter; its public remove_case_weights()
+# warns "no case weights" exactly when the workflow has none. Only that
+# warning counts as absence, so a changed or additional warning rejects the
+# workflow instead of letting weights through.
+.has_case_weights <- function(workflow) {
+  absent <- FALSE
+  withCallingHandlers(workflows::remove_case_weights(workflow), warning = function(w) {
+    absent <<- absent || grepl("no case weights", conditionMessage(w), fixed = TRUE)
+    invokeRestart("muffleWarning")
+  })
+  !absent
+}
+
 .validate_base_workflow <- function(workflow, outcome, classification, allow_tune = FALSE, postprocessing = NULL) {
   if (!inherits(workflow, "workflow")) stop("`workflow` must be an unfitted workflow.", call. = FALSE)
   fitted <- tryCatch(workflows::extract_fit_parsnip(workflow), error = function(e) NULL)
   if (!is.null(fitted)) stop("`workflow` is already fitted.", call. = FALSE)
+  # ADR 0005: weights would reach the source models and become an outer predictor.
+  if (.has_case_weights(workflow)) {
+    stop("The base workflow must not carry case weights. To calibrate a model ",
+         "fitted with case weights, adopt it with `calibrate_workflow()`.", call. = FALSE)
+  }
   post <- tryCatch(workflows::extract_postprocessor(workflow), error = function(e) NULL)
   if (!is.null(post)) {
     if (is.null(postprocessing)) stop("Additional workflow postprocessors require an explicit matching `postprocessing` request.", call. = FALSE)

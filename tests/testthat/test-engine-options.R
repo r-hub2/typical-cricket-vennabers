@@ -75,7 +75,43 @@ testthat::test_that("fit options stay in set_engine(): outer dots are rejected",
   testthat::expect_error(calibrated_workflow(options_base(), "truth", xval = 0L),
                          "`...` must be empty; unsupported argument: xval.", fixed = TRUE)
   testthat::expect_error(generics::fit(calibrated_workflow(options_base(), "truth"), d, xval = 0L),
-                         "must be empty")
+                         class = "rlib_error_dots_nonempty")
+})
+
+# One rule with and without postprocessing (issue #136): vennabers does not
+# check whether the base engine converged; the engine's own warnings pass on.
+testthat::test_that("an unconverged base engine never stops the fit, with or without postprocessing", {
+  skip_if_no_integration("nnet")
+  d <- options_data()
+  collect <- function(expr) {
+    warnings <- character()
+    value <- withCallingHandlers(expr, warning = function(w) {
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+    list(value = value, warnings = warnings)
+  }
+  with_model <- function(model) workflows::update_model(options_base(), model)
+  post <- list(method = "sigmoid", strategy = "holdout", prop = 0.3, sigmoid_input = "probability")
+  # nnet at its iteration limit (convergence = 1) is silent on every path.
+  nnet <- with_model(parsnip::mlp(hidden_units = 2L, epochs = 1L, mode = "classification") |>
+    parsnip::set_engine("nnet", trace = FALSE))
+  for (postprocessing in list(NULL, post)) for (mode in c("matched", "full")) {
+    fitted <- collect(generics::fit(calibrated_workflow(nnet, "truth", seed = 42, prediction_model = mode,
+      postprocessing = postprocessing), d))
+    testthat::expect_s3_class(fitted$value, "workflow")
+    testthat::expect_identical(fitted$warnings, character(), info = paste(mode, is.null(postprocessing)))
+  }
+  # glm keeps its own warning: unchanged without postprocessing, with B/P context
+  # and in the diagnostics with postprocessing.
+  glm <- with_model(parsnip::logistic_reg() |> parsnip::set_engine("glm", control = list(maxit = 1L)))
+  plain <- collect(generics::fit(calibrated_workflow(glm, "truth", seed = 42), d))
+  testthat::expect_identical(plain$warnings, "glm.fit: algorithm did not converge")
+  processed <- collect(generics::fit(calibrated_workflow(glm, "truth", seed = 42, postprocessing = post), d))
+  testthat::expect_identical(sub("\\(B=\\d+, P=\\d+\\)", "(B, P)", processed$warnings),
+    "Inductive1 / Holdout1 sigmoid (B, P): glm.fit: algorithm did not converge")
+  testthat::expect_identical(workflows::extract_fit_engine(processed$value)$postprocessing[[1L]]$warnings,
+    processed$warnings)
 })
 
 testthat::test_that("native XGBoost early stopping translates to local internal validation", {

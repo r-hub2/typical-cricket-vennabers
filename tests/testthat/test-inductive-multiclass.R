@@ -1,6 +1,6 @@
 testthat::test_that("inductive-multiclass", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 expect_error <- function(expr, message) {
   error <- tryCatch({ force(expr); NULL }, error = identity)
@@ -169,23 +169,26 @@ for (loss in c("log", "brier")) {
 for (method in c("ovo", "ovr")) {
   fit <- venn_abers(truth, p, method = method)
   for (bad in list(TRUE, "2", NA_real_, Inf, .5, c(1, 2), matrix(2))) {
-    expect_error(venn_abers(truth, p, precision = bad, method = method), "precision")
+    expect_error(venn_abers(truth, p, precision = bad, method = method),
+      "`precision` must be NULL or one finite numeric whole number.")
   }
   for (bad in list("unknown", "OVO", "o", NA_character_, c("ovo", "ovo"), TRUE, NULL)) {
-    expect_error(venn_abers(truth, p, method = bad), "method")
+    expect_error(venn_abers(truth, p, method = bad), "`method` must be one of: ovo, ovr.")
   }
-  expect_error(venn_abers(c(0, 1), c(.2, .8), method = "ovo"), "method")
+  expect_error(venn_abers(c(0, 1), c(.2, .8), method = "ovo"), "`method` requires factor truth and a class matrix.")
   for (bad in list("bad", NA_character_, c("log", "brier"), NULL, 1)) {
-    expect_error(predict(fit, x, loss = bad), "loss")
-    expect_error(predict(fit, x, type = bad), "type")
+    expect_error(predict(fit, x, loss = bad), "`loss` must be one of: log, brier.")
+    expect_error(predict(fit, x, type = bad), "`type` must be one of: response, class, details.")
   }
-  expect_error(predict(fit, x, precision = 2), "...")
+  expect_error(predict(fit, x, precision = 2), "`...` must be empty; unsupported prediction argument.")
   for (bad in list(factor(character(), levels = classes), factor(c("z", NA), levels = classes),
                    factor(c("", "a")), factor("a"), structure(truth, dim = c(2L, 3L)))) {
-    expect_error(venn_abers(bad, p, method = method), "truth")
+    expect_error(venn_abers(bad, p, method = method),
+      "`truth` must be a non-empty factor without missing values and with at least two non-empty")
   }
-  expect_error(venn_abers(truth[1:2], p[1:2, ], method = method), "Every class")
-  expect_error(venn_abers(truth, p[-1, ], method = method), "one row")
+  expect_error(venn_abers(truth[1:2], p[1:2, ], method = method),
+    "Every class in `truth` must be observed in the calibration set")
+  expect_error(venn_abers(truth, p[-1, ], method = method), "`probability` must have one row per `truth` value.")
   bad_matrices <- list(unname(p), p[, -1], cbind(p, extra = 0), as.data.frame(p),
                        p[, 1], matrix(TRUE, 6, 3), p * 0, p * .9)
   for (names in list(c("z", "z", "a/z"), c("z", "", "a/z"), c("z", NA, "a/z"))) {
@@ -199,17 +202,17 @@ for (method in c("ovo", "ovr")) {
     bad_matrices[[length(bad_matrices) + 1L]] <- bad
   }
   for (bad in bad_matrices) {
-    expect_error(venn_abers(truth, bad, precision = 0, method = method), "probability")
-    expect_error(predict(fit, bad), "newdata")
-    expect_error(brier_score(truth, bad), "probability")
-    expect_error(log_loss(truth, bad), "probability")
-    expect_error(calibration_plot(truth, bad), "probability")
+    expect_error(venn_abers(truth, bad, precision = 0, method = method), "`probability`")
+    expect_error(predict(fit, bad), "`newdata`")
+    expect_error(brier_score(truth, bad), "`probability`")
+    expect_error(log_loss(truth, bad), "`probability`")
+    expect_error(calibration_plot(truth, bad), "`probability`")
   }
   near <- x * (1 - 5e-9)
   # Explicit binary64 normalization also keeps this oracle stable on x86.
   normalized <- near / (near[, 1L] + near[, 2L] + near[, 3L])
   close(predict(fit, near), predict(fit, normalized))
-  expect_error(predict(fit, x * (1 - 2e-8)), "row sums")
+  expect_error(predict(fit, x * (1 - 2e-8)), "`newdata` row sums must be within 1e-8 of one.")
   tiny <- x[1, , drop = FALSE]
   tiny[1, ] <- c(1, 1e-310, 2e-310)
   stopifnot(all(is.finite(predict(fit, tiny))))
@@ -242,7 +245,7 @@ local({
   close(summary$value$mean_probability, c(0, .5, .25, 1, .125))
   close(summary$value$event_rate, c(0, 1, 0, 1, 0))
   close(summary$value$count, c(1, 1, 1, 1, 2))
-  expect_error(calibration_plot(assessment, prob, bins = 0), "bins")
+  expect_error(calibration_plot(assessment, prob, bins = 0), "`bins` must be one finite whole number of at least 1.")
   stopifnot(identical(graphics::par("mfrow"), layout))
 })
 

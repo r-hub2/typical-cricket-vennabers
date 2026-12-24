@@ -1,6 +1,6 @@
 testthat::test_that("venn-abers", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 stopifnot(identical(
   sort(getNamespaceExports("vennabers")),
@@ -20,7 +20,7 @@ expect_error <- function(expr, argument) {
   }, error = identity)
   stopifnot(
     inherits(error, "error"),
-    grepl(paste0("`", argument, "`"), conditionMessage(error), fixed = TRUE)
+    startsWith(conditionMessage(error), paste0("`", argument, "`"))
   )
 }
 

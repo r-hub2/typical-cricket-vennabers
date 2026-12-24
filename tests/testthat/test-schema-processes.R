@@ -1,11 +1,9 @@
-testthat::test_that("schema-processes", {
 library(vennabers)
-if (all(vapply(c("parsnip", "workflows", "recipes", "tune", "yardstick", "future", "rsample"),
-               requireNamespace, logical(1), quietly = TRUE))) local({
+
+testthat::test_that("schema-processes", {
+  skip_if_no_integration("tune", "yardstick", "future")
   saved <- tempfile(fileext = ".rds")
-  script <- tempfile(fileext = ".R")
-  output <- tempfile(fileext = ".log")
-  on.exit(unlink(c(saved, script, output)), add = TRUE)
+  on.exit(unlink(saved), add = TRUE)
   data <- data.frame(x = sin(1:80), y = factor(rep(c("class", ".pred_yes", ".pred_yes", "class"), 20),
                                              levels = c("class", ".pred_yes")))
   names(data) <- c("vaV0001", ".pred_class")
@@ -26,9 +24,8 @@ if (all(vapply(c("parsnip", "workflows", "recipes", "tune", "yardstick", "future
            details = venn_abers_decode(venn_abers_details(fit, new), schema))
     })
     saveRDS(list(schema = schema, model = model, fit = fit, data = encoded, outer = outer, expected = expected), saved)
-    writeLines(c(
-      paste0('.libPaths(', paste(deparse(.libPaths()), collapse = ''), ')'),
-      'library(vennabers); loadNamespace("workflows"); loadNamespace("stats")',
+    run_vennabers_process(c(
+      'loadNamespace("workflows"); loadNamespace("stats")',
       paste0('s <- readRDS(', deparse(saved), ')'),
       'stopifnot(identical(workflows::extract_fit_engine(s$fit)$schema, s$schema))',
       'trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected learning")), print = FALSE)',
@@ -58,11 +55,8 @@ if (all(vapply(c("parsnip", "workflows", "recipes", "tune", "yardstick", "future
       'decoded <- venn_abers_decode(tune::collect_predictions(one, summarize = FALSE), s$schema)',
       'stopifnot(nrow(decoded$identity) == 2L * nrow(s$data),',
       '  all(vapply(tune::collect_extracts(one)$.extracts, function(x) identical(x$schema, s$schema), logical(1))))'
-    ), script)
-    status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = output, stderr = output)
-    if (status != 0L) stop(paste(readLines(output), collapse = "\n"))
+    ))
   }
-})
 
   testthat::expect_true(TRUE)
 })

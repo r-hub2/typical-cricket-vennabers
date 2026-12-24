@@ -1,24 +1,13 @@
-testthat::test_that("frozen-multiclass-processes", {
 library(vennabers)
 
-packages <- c("workflows", "parsnip", "recipes", "rsample", "hardhat", "rlang", "nnet",
-              "tibble", "withr", "generics", "tidyselect")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
-  run <- function(code) {
-    script <- tempfile(fileext = ".R")
-    log <- tempfile(fileext = ".log")
-    on.exit(unlink(c(script, log)), add = TRUE)
-    writeLines(c(paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"), code), script)
-    status <- system2(file.path(R.home("bin"), "Rscript"),
-                       c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-    if (status != 0L) stop(paste(readLines(log), collapse = "\n"))
-  }
-  post_available <- all(vapply(c("tailor", "probably", "mgcv"), requireNamespace, logical(1), quietly = TRUE))
+testthat::test_that("frozen-multiclass-processes", {
+  skip_if_no_integration("nnet")
+  post_available <- packages_available("tailor", "probably", "mgcv")
   for (method in c("ovo", "ovr", "regression")) for (k in if (method == "regression") 1L else 2:3) {
     for (post in if (post_available) c(FALSE, TRUE) else FALSE) {
       path <- tempfile(fileext = ".rds")
       on.exit(unlink(path), add = TRUE)
-      prefix <- c('library(vennabers)', paste0('method <- ', deparse(method)),
+      prefix <- c(paste0('method <- ', deparse(method)),
                   paste0('k <- ', k), paste0('post <- ', post))
       guards <- c(
         'for (name in c("glm.fit", "lm.fit")) trace(name, where = asNamespace("stats"), tracer = quote(stop("Unexpected model learning")), print = FALSE)',
@@ -31,7 +20,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
       outputs <- c(
         'outputs <- function(fit, new) if (method == "regression") list(numeric = predict(fit, new), details = venn_abers_details(fit, new)) else lapply(c("log", "brier"), function(loss) list(prob = predict(fit, new, loss = loss), class = predict(fit, new, type = "class", loss = loss), details = venn_abers_details(fit, new, loss = loss)))'
       )
-      run(c(prefix,
+      run_vennabers_process(c(prefix,
         'set.seed(840)',
         'd <- data.frame(x = rnorm(360), z = rnorm(360))',
         'd$truth <- if (k == 1L) 2 + d$x + cos(1:360) else factor(rep(c("third", "first", "second")[seq_len(k)], length.out = 360), levels = c("third", "first", "second")[seq_len(k)])',
@@ -48,7 +37,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
         'new <- d[321:360, c("x", "z")]', outputs,
         paste0('saveRDS(list(fit = fit, new = new, expected = outputs(fit, new), empty = outputs(fit, new[0, ]), single = outputs(fit, new[1, , drop = FALSE]), parameters = fit$parameters, classes = fit$class_levels), ', deparse(path), ')')
       ))
-      run(c(prefix, guards, outputs,
+      run_vennabers_process(c(prefix, guards, outputs,
         'for (name in c("venn_abers", "venn_abers_regression")) trace(name, where = asNamespace("vennabers"), tracer = quote(stop("Unexpected calibration learning")), print = FALSE)',
         paste0('saved <- readRDS(', deparse(path), ')'),
         'stopifnot(identical(saved$expected, outputs(saved$fit, saved$new)), identical(saved$empty, outputs(saved$fit, saved$new[0, ])), identical(saved$single, outputs(saved$fit, saved$new[1, , drop = FALSE])), identical(saved$parameters, saved$fit$parameters), identical(saved$classes, saved$fit$class_levels))',
@@ -57,7 +46,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
       unlink(path)
     }
   }
-})
 
+  skip_if_no_packages("tailor", "probably", "mgcv")
   testthat::expect_true(TRUE)
 })

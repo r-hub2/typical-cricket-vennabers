@@ -164,7 +164,7 @@
   })
   if (identical(settings$prediction_model, "full")) {
     fitted <- lapply(seq_along(domains), function(i) .use_full_model(fitted[[i]], get_fit(domains[[i]], "full", {
-      full <- .fit_component_full(domains[[i]], task, settings, tuning_plan, names(fitted[[i]]$postprocessing))
+      full <- .fit_component_full(domains[[i]], task, settings, tuning_plan, fitted[[i]])
       full$model <- .memoised_model(full$model)
       full
     })))

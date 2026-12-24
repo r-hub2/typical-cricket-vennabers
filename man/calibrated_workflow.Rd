@@ -28,12 +28,16 @@ calibrated_workflow(workflow, outcome, ..., predictors = NULL,
 \item{workflow}{An unfitted workflows object with a classification or regression model and
 recipe, formula, or variable selection. Prepped or partly trained recipes,
 unresolved tune placeholders without \code{tuning}, and postprocessors without an
-explicit matching \code{postprocessing} request are rejected.}
+explicit matching \code{postprocessing} request are rejected. Case weights from
+\code{workflows::add_case_weights()} are an error: the base workflow must not
+carry case weights. To calibrate a model trained with case weights, fit it
+yourself and adopt it with \code{\link{calibrate_workflow}}.}
 \item{outcome}{One original outcome column name, or \code{schema$encoded_outcome}
 when a schema is supplied. Fit requires a nonmissing factor
 with exactly two levels for binary or at least two for OvO/OvR. All stored levels
 must be represented in the development data. Regression requires finite numeric
-truth; numeric 0/1 outcomes remain regression.}
+truth; numeric 0/1 outcomes remain regression. Missing outcomes stop the fit
+before any split, with an error naming their rows.}
 \item{...}{Must be empty. Unknown, irrelevant and partially matched names are errors.}
 \item{predictors}{Optional character vector of raw predictor names, excluding
 outcome. NULL selects all other supplied columns. Their stored order is canonical;
@@ -86,15 +90,19 @@ for Inductive; a simple \code{rset} from \code{rsample::vfold_cv()} or
 selected local raw predictors followed by outcome and returning such a plan. Explicit plans cannot be combined with
 explicit \code{calibration_prop}, \code{v} or \code{strata}, even their defaults.
 Use \code{\link{local_calibration_splits}} for prepared assignments.
+Joint model selection and calibration selection require NULL or a function.
 Pairwise accepts a function of the current local pair data, or for direct fits a
 list named by exactly \code{pair_1}, \code{pair_2}, etc. A single global
 multiclass plan is not a pair plan. Automatic holdouts/partitions are generated after filtering.
 Explicit Cross plans may have different fold counts per pair.}
 \item{seed}{NULL uses the caller's RNG stream. A finite whole number in R's integer
-seed range sets a local seed for splitting and base fitting, restoring the caller's
-state and RNG kind afterwards, including on error. The scope includes the plan
-callback and model learning. Seed the outer plan separately. Reproducibility also
-depends on RNG kind, engine, package versions, thread and parallel configuration.}
+seed range sets a local seed for splitting and base fitting under R's default RNG
+kind (Mersenne-Twister, Inversion, Rejection), restoring the caller's state and RNG
+kind afterwards, including on error. The scope includes the plan callback and model
+learning. The caller's RNG kind does not change the result, so a fold fit inside
+\code{tune::fit_resamples()}, and a candidate fit inside a tuning search, equals
+\code{fit()} on the same analysis rows with the same \code{seed}. Seed the outer plan separately. Reproducibility also depends on
+engine, package versions, thread and parallel configuration.}
 \item{precision}{NULL or a finite numeric whole number, including negative numbers.
 Only calibration probabilities are rounded, following \code{venn_abers()}.}
 \item{loss}{Constructor: stored prediction default, exactly \code{"log"} or
@@ -151,7 +159,9 @@ complete configuration.}
 dispatched by \code{predict()} on that workflow.}
 \item{new_data}{A data frame with required raw predictors. Normal workflow blueprint
 and \code{hardhat::forge()} checks apply equally to prediction and details. Novel
-factor levels reach the inner workflow, whose recipe/engine handles them or errors.}
+factor levels reach the inner workflow, whose recipe/engine handles them, returns
+\code{NA} (as \code{glm} does) or errors. Rows without a base prediction come
+back as \code{NA}; see \sQuote{Missing and unusable inputs}.}
 \item{type}{Classification: \code{"prob"} or \code{"class"}, default class. Regression:
 \code{"numeric"}, also the default, returns double \code{.pred} in outcome units.
 Neither \code{"conf_int"} nor \code{"pred_int"} is registered.}
@@ -170,7 +180,10 @@ Use \code{\link{venn_abers_details}} for bounds, fold identities and source mode
 and \code{\link{venn_abers_tuning}} for selection diagnostics.
 The fitted engine, \code{workflows::extract_fit_engine(fitted)}, is a
 \code{vennabers_fit}: printing it shows source mappings and base-fit counts, and
-\code{\link{plot.vennabers_fit}} draws its stored calibration map.
+\code{plot(workflows::extract_fit_engine(fitted))} draws its stored calibration
+map (\code{\link{plot.vennabers_fit}}). \code{plot(fitted)} on the workflow
+itself is a base R error, because the fitted workflow has no \code{plot()}
+method.
 }
 \section{Learning path}{
 Start with the binary example below, then follow
@@ -192,6 +205,36 @@ B/P/C data roles, holdouts, ensembles and full compositions.}
 }
 For a model that is already fitted, use \code{\link{calibrate_workflow}}.
 }
+\section{Missing and unusable inputs}{
+A base workflow returns a missing prediction for a row it cannot use, usually
+because a predictor is missing or a factor level did not occur in training.
+Missing predictors are not rejected up front, because a recipe may impute them.
+\describe{
+\item{Prediction}{Such a row is \code{NA} in every column of \code{predict()} and
+in all values of \code{\link{venn_abers_details}}. All other rows are predicted
+as if it were absent. One source model without a prediction is enough: a Cross
+row missing from one fold has no aggregate either.}
+\item{Fit}{Missing outcomes are an error before any split. Calibration rows
+without a base prediction are dropped with a warning that gives their number,
+as engines such as \code{glm} silently do in the training part. Whether a fit
+succeeds therefore does not depend on the part in which a row with missing
+predictors lands. The remaining rows must still meet the calibration rules, and
+regression resolves \code{m} and \code{epsilon} on them. \code{folds} in the
+fitted engine keeps the planned rows, \code{calibration} the rows used.}
+\item{Other invalid values}{Infinite predictions, probabilities outside [0, 1]
+and class rows that do not sum to one are errors that name the affected rows.}
+}
+\code{NaN} counts as missing. To keep rows with missing predictors, impute them
+in the base workflow's recipe. The same rules hold for
+\code{\link{calibrate_workflow}}.
+
+One engine is an exception: \code{parsnip::multinom_reg(engine = "nnet")} stops
+with \dQuote{subscript out of bounds} when every row passed to it has a missing
+predictor, for example when a single such row is predicted. The error comes from
+\code{nnet::multinom()} predictions (seen up to \pkg{nnet} 7.3-21) and also
+occurs without vennabers. With at least one complete row in the batch, the other
+rows are \code{NA} as described. Imputing the predictors in the recipe avoids it.
+}
 \section{Data roles and limitations}{
 The split isolates new base learning from
 calibration observations. An unfitted workflow does not prove that earlier tuning,
@@ -201,8 +244,8 @@ Calibration is not an independent evaluation. Cross model parameters must be
 fixed using independent data or selected through the configured local
 \code{tuning} searches inside the allowed training portions.
 The statistical setting assumes IID observations and a predictive procedure fixed
-independently of its calibration data. The bounds are Venn-Abers probability
-intervals, not confidence intervals. Regression bounds concern regularized
+independently of its calibration data. Classification bounds are Venn-Abers
+probability bounds, not confidence intervals. Regression bounds concern regularized
 conditional expectations, not individual outcome coverage; Cross aggregate bounds
 are descriptive. Improved scores on every data set are not
 promised. The engine cannot validate an outer partition it never receives.

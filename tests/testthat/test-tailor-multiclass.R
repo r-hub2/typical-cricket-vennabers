@@ -1,5 +1,5 @@
 testthat::test_that("shared Tailor holdouts preserve public workflows and multiclass VA", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   calls <- new.env(); calls$workflow <- calls$tailor <- 0L
   original_workflow <- getS3method("predict", "workflow", envir = asNamespace("workflows"))
   original_tailor <- getS3method("predict", "tailor", envir = asNamespace("tailor"))
@@ -86,7 +86,7 @@ testthat::test_that("shared Tailor holdouts preserve public workflows and multic
 })
 
 testthat::test_that("multiclass Tailor rejects incompatible methods, plans and failed fits", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   d <- withr::with_seed(123, {
     truth <- factor(rep(c("z", "a", "b"), 80), levels = c("z", "a", "b"))
     data.frame(x = rnorm(240, sd = 2) + c(-1, 1, -1, 1)[truth],
@@ -105,15 +105,19 @@ testthat::test_that("multiclass Tailor rejects incompatible methods, plans and f
     classification = "ovo", splits = va, postprocessing = post), d)
   testthat::expect_identical(predict(fit, d, type = "prob"), predict(adopted, d, type = "prob"))
   testthat::expect_length(workflows::extract_tailor(workflows::extract_fit_engine(adopted)$models[[1]])$adjustments, 1L)
-  for (bad in list(tailor::tailor() |> tailor::adjust_probability_calibration(method = "logistic", smooth = FALSE),
-                  tailor::tailor() |> tailor::adjust_probability_calibration(method = "multinomial", smooth = TRUE),
-                  canonical |> tailor::adjust_probability_threshold(.5),
-                  workflows::extract_tailor(workflows::extract_fit_engine(fit)$models[[1]]))) {
-    testthat::expect_error(calibrated_workflow(workflows::add_tailor(base, bad), "truth",
-      classification = "ovr", postprocessing = post), "[Tt]ailor")
+  step <- "Postprocessing Tailor step must match the untrained canonical multinomial step."
+  for (case in list(
+    list(tailor::tailor() |> tailor::adjust_probability_calibration(method = "logistic", smooth = FALSE), step),
+    list(tailor::tailor() |> tailor::adjust_probability_calibration(method = "multinomial", smooth = TRUE), step),
+    list(canonical |> tailor::adjust_probability_threshold(.5),
+         "Postprocessing requires exactly one untrained canonical Tailor multinomial step with smooth=FALSE."),
+    list(workflows::extract_tailor(workflows::extract_fit_engine(fit)$models[[1]]), "trained tailor"))) {
+    testthat::expect_error(calibrated_workflow(workflows::add_tailor(base, case[[1L]]), "truth",
+      classification = "ovr", postprocessing = post), case[[2L]], fixed = TRUE)
   }
   constant <- d; constant$x <- constant$z <- constant$w <- 1
-  testthat::expect_error(suppressWarnings(generics::fit(spec, constant)), "tailor_multinomial.*full design rank 3")
+  testthat::expect_error(suppressWarnings(generics::fit(spec, constant)),
+    "Inductive1 / Holdout1 tailor_multinomial (B=120, P=60): P requires full design rank 3", fixed = TRUE)
   original <- probably::cal_estimate_multinomial
   for (fault in c("none", "missing", "nonconverged", "nonfinite", "warning")) local({
     replacement <- function(...) {
@@ -129,7 +133,11 @@ testthat::test_that("multiclass Tailor rejects incompatible methods, plans and f
     if (fault == "warning") {
       testthat::expect_warning(valid <- generics::fit(spec, d), "tailor_multinomial.*instrumented successful warning")
       testthat::expect_match(workflows::extract_fit_engine(valid)$postprocessing[[1]]$warnings, "instrumented successful warning")
-    } else testthat::expect_error(suppressWarnings(generics::fit(spec, d)), "Holdout1 tailor_multinomial")
+    } else testthat::expect_error(suppressWarnings(generics::fit(spec, d)), paste0(
+      "Inductive1 / Holdout1 tailor_multinomial (B=120, P=60): ", switch(fault,
+        none = "P has no learned multinomial state", nonconverged = "P multinomial fit did not converge",
+        # Empty estimates and missing weights already break Tailor's own fit, so only the context is ours.
+        missing = , nonfinite = "")), fixed = TRUE)
   })
   original_predict <- getS3method("predict", "model_fit", envir = asNamespace("parsnip"))
   for (fault in c("missing", "duplicate", "nonfinite", "range", "sum", "tolerance", "reverse")) local({
@@ -153,8 +161,11 @@ testthat::test_that("multiclass Tailor rejects incompatible methods, plans and f
       valid <- generics::fit(spec, d)
       testthat::expect_identical(names(predict(valid, d, type = "prob")), paste0(".pred_", levels(d$truth)))
     } else {
-      testthat::expect_error(generics::fit(spec, d), "probabilit|column|Column")
-      testthat::expect_error(predict(fit, d, type = "prob"), "probabilit|column|Column")
+      refused <- paste0("Inductive1 / Holdout1 tailor_multinomial (B=120, P=60): ", if (fault == "duplicate")
+        "Invalid Tailor input base probability column name '.pred_z'" else
+        "Tailor input base workflow must return finite probabilities for original classes 'z', 'a', 'b'")
+      testthat::expect_error(generics::fit(spec, d), refused, fixed = TRUE)
+      testthat::expect_error(predict(fit, d, type = "prob"), refused, fixed = TRUE)
     }
   })
   # The external workflow boundary must not be reached by invalid local plans.
@@ -171,19 +182,19 @@ testthat::test_that("multiclass Tailor rejects incompatible methods, plans and f
       bad_data$truth <- factor(rep(letters[seq_len(k)], length.out = nrow(d)))
       bad_post <- list(method = if (k == 2L) "tailor_multinomial" else "tailor_logistic", strategy = "holdout", prop = .3)
       testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", classification = classification,
-        splits = va, postprocessing = bad_post), bad_data), "require explicitly selecting tailor_")
+        splits = va, postprocessing = bad_post), bad_data), "require explicitly selecting tailor_", fixed = TRUE)
     }
     for (P in list(integer(), 180L, 178:180, which(d$truth[1:180] != "b"), which(d$truth[1:180] == "b"))) {
       bad_post <- post
       bad_post$splits <- function(data) rsample::make_splits(list(analysis = setdiff(1:180, P), assessment = P), data)
       testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", classification = classification,
-        splits = va, postprocessing = bad_post), d), "Holdout1 tailor_multinomial B/P plan")
+        splits = va, postprocessing = bad_post), d), "Holdout1 tailor_multinomial B/P plan", fixed = TRUE)
     }
   }
 })
 
 testthat::test_that("multiclass P and C mutations preserve the appropriate learned state", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   for (k in 2:4) {
     d <- withr::with_seed(123, {
       truth <- factor(rep(letters[seq_len(k)], length.out = 240))
@@ -233,7 +244,7 @@ testthat::test_that("multiclass P and C mutations preserve the appropriate learn
 })
 
 testthat::test_that("missing Cross C classes follow VA rules independently of B and P", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   d <- withr::with_seed(123, {
     truth <- factor(rep(c("z", "a", "b"), 80), levels = c("z", "a", "b"))
     data.frame(x = rnorm(240, sd = 2) + c(-1, 1, -1)[truth],

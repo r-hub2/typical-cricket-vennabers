@@ -36,9 +36,11 @@ model_adapter <- function(mode, fit, predict) {
   p <- tryCatch(object$predict(object$state, new_data),
                 error = function(e) stop("model_adapter() `predict` callback: ", conditionMessage(e), call. = FALSE))
   if (object$mode == "regression") {
-    if (!is.numeric(p) || !is.null(dim(p)) || length(p) != n || any(!is.finite(p))) {
+    if (!is.numeric(p) || !is.null(dim(p)) || length(p) != n || any(is.infinite(p))) {
       stop("model_adapter() `predict` must return a numeric vector with one finite value per input row; ",
-           "received ", .adapter_shape(p), " for ", n, " input rows.", call. = FALSE)
+           "received ", .adapter_shape(p), " for ", n, " input rows",
+           if (is.numeric(p) && any(is.infinite(p))) paste0(", infinite in ", .row_list(which(is.infinite(p)))),
+           ".", call. = FALSE)
     }
     return(tibble::tibble(.pred = as.double(p)))
   }
@@ -59,8 +61,11 @@ model_adapter <- function(mode, fit, predict) {
   if (nrow(p) != n) stop("model_adapter() `predict` returned ", nrow(p), " rows for ", n, " input rows.", call. = FALSE)
   # Columns follow the stored class order by name, never by position.
   p <- p[, classes, drop = FALSE]
-  if (!.valid_probability(as.vector(p)) || any(abs(rowSums(p) - 1) > 1e-8)) {
-    stop("model_adapter() `predict` must return finite probabilities in [0, 1] that sum to 1 in every row.", call. = FALSE)
+  # Rows the model cannot predict may be NA, as from any other engine.
+  bad <- .invalid_probability_rows(p)
+  if (any(bad)) {
+    stop("model_adapter() `predict` must return finite probabilities in [0, 1] that sum to 1 in every row; invalid in ",
+         .row_list(which(bad)), ".", call. = FALSE)
   }
   probabilities <- as.data.frame(matrix(as.double(p), n, length(classes)))
   names(probabilities) <- paste0(".pred_", classes)

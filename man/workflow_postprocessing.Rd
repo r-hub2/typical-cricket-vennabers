@@ -15,6 +15,10 @@ selection rows S are excluded from the final fit domain F. With
 \code{prediction_model = "full"}, F gets its own complete B/P composition.
 An inner pair is a model/postprocessor pair; an OvO class pair is a separate
 two-class training domain.
+As without postprocessing (see \code{\link{workflow_training}}), whether the
+B engine converged is not checked; its own warnings get the B/P context and
+are kept in the diagnostics. Convergence of the postprocessor P is checked for
+each method below and fails the fit.
 }
 \section{Configuration}{
 NULL preserves the existing unprocessed training path and
@@ -40,7 +44,7 @@ The postprocessing scope is a finite matrix of 80 fixed compositions:
 method x holdout/inner ensemble x Inductive/Cross x matched/full over binary
 (Sigmoid, Tailor logistic), pairwise OvO (Sigmoid, Tailor logistic), shared
 OvO/OvR with three or more classes (Tailor multinomial), shared two-class
-OvO/OvR (Tailor logistic) and regression (reference isotonic, Tailor linear).
+OvO/OvR (Tailor logistic) and regression (numeric isotonic, Tailor linear).
 Every composition also accepts joint or two-stage Grid/Bayes selection of
 engine/recipe settings inside each B. B trains recipe and engine, P the
 postprocessor, C the unchanged VA calibrator; F is the permitted final fit
@@ -83,8 +87,11 @@ scikit-learn's iterative estimate stops within its gradient tolerance and, for
 very small P, can differ from it by more than 1e-7. A line-search stop is kept
 only when its mean gradient per P row is at most 1e-6 in each coefficient, as at
 a machine-precision optimum.
-Nonfinite or incomplete inputs, every other unsuccessful optimization, and incomplete
+Infinite or malformed inputs, every other unsuccessful optimization, and incomplete
 probability outputs fail with method, role and local fold context.
+P rows without a base prediction are dropped with a warning that gives their
+number, in every postprocessing method; the remaining rows must still meet the
+class and size rules of P. \code{P} and \code{P_size} keep the planned rows.
 
 The fitted state retains the complete base workflow, mapping and package
 versions. Details expose B/P/C memberships, \code{input}, \code{sigmoid_class},
@@ -113,8 +120,8 @@ The VA core, event alignment, loss and rounding rules are unchanged.
 Both B and P must contain all K model classes. P needs at least K+1 rows and
 a full-rank design: the logistic intercept and one probability for two classes,
 or the multinomial intercept and K-1 probabilities for K classes. Rank and
-convergence are checked on the actual learned model after the necessary B
-predictions. Failed fits, absent learned state and method switches to none
+convergence of P are checked on the actual learned postprocessor after the
+necessary B predictions. Failed fits, absent learned state and method switches to none
 are errors. Tailor multinomial uses the \code{nnet::multinom()} defaults of
 \pkg{probably} (at most 100 iterations), and the fixed Tailor arguments offer
 no iteration setting: weakly informative class probabilities can stop there
@@ -155,7 +162,8 @@ saved B workflow and isotonic fit enter the same IVAR/CVAR cores. See installed
 }
 \section{Local plans and seeds}{
 All source B/P plans are validated before any source is trained. Static plans must
-match local selected columns in order, values, types, levels and row order.
+match local selected columns in order, values, types, levels and row order,
+so they serve matched models only (see Full postprocessing compositions).
 Automatic classification splits use the local outcome with \code{pool = 0}, without retries
 or size adjustments; ordered valid explicit holdouts are allowed. The enclosing
 seed scope covers VA splitting, B/P splitting and fitting in stored fold order;
@@ -181,6 +189,26 @@ All plans are resolved first, followed by fits in stored VA/inner-fold order in
 one RNG stream; the seed is never restarted for each inner B/P pair. Local plan functions
 must be pure functions of their supplied data, not call counters or global row
 positions. Different Q domains may have different inner fold counts.
+}
+\section{Inspecting learned compositions}{
+With postprocessing, each entry of \code{extract_fit_engine(fitted)$models}
+(and of \code{pair_models[[pair_id]]$models}) is a package-owned composition.
+The hardhat extractors \code{extract_fit_engine()}, \code{extract_fit_parsnip()},
+\code{extract_recipe()} and \code{extract_preprocessor()} apply to it as follows.
+A Tailor holdout delegates them to its fitted B workflow in \code{$workflow};
+\code{extract_tailor()} returns the learned Tailor and
+\code{extract_postprocessor()} its unfitted specification.
+A Sigmoid holdout delegates them to its fitted B workflow in \code{$workflow}.
+Its learned P map is not a Tailor, so \code{extract_tailor()} and
+\code{extract_postprocessor()} stop and name \code{$coefficients} (applied after
+\code{$scale}).
+A numeric isotonic holdout delegates them to its fitted B workflow in
+\code{$workflow}; \code{extract_tailor()} and \code{extract_postprocessor()}
+stop and name its knots in \code{$isotonic}.
+An inner ensemble holds one of these compositions per inner pair in
+\code{$models}, named by \code{$inner_folds}. A hardhat extractor returns one
+object, so every extractor stops on the ensemble and names \code{$models[[j]]}
+and \code{$models[[j]]$workflow}; apply the extractors to those.
 }
 \section{Pairwise OvO compositions}{
 For pairwise OvO, restrict the data and outcome levels to each class pair before
@@ -238,7 +266,12 @@ Tailor has no public learned-model extractor.
 }
 \section{Full postprocessing compositions}{
 All fixed-parameter holdout and inner-ensemble methods also accept
-\code{prediction_model = "full"}. First every original Q composition predicts
+\code{prediction_model = "full"}, provided \code{postprocessing$splits} is a
+provider function of the local data or is replaced by \code{prop}/\code{v}.
+\code{calibrated_workflow()} rejects a static \code{rsplit} or \code{rset}
+there: F is always larger than the Q such a plan is bound to, so the extra
+composition could not use it. Use, e.g.,
+\code{splits = function(data) rsample::initial_split(data, prop = 0.75)}. First every original Q composition predicts
 its held-out C and builds its VA calibrator. Only then does each permitted F
 domain resolve its own B/P plan and fit an additional complete composition.
 This ordering preserves the source RNG stream, C values and calibrators between
@@ -256,7 +289,7 @@ Pairwise details expose it as \code{pair_N/Full1}. Prediction-row inner-fold nam
 and sizes describe the retained F composition; source diagnostic records remain
 available without claiming new predictions from discarded workflows.
 If a caller's VA fold already uses \code{Full1}, the final ID gets the next free
-numeric suffix (\code{Full1.1}, etc.); \code{sources} records the actual ID.
+numeric suffix (\code{Full1.1}, \code{Full1.2}, etc.), as in every full fit; \code{sources} records the actual ID.
 
 For constant inner count J (J=1 for holdout), full Inductive performs 2J engine
 and postprocessor fits; full Cross with K VA folds performs (K+1)J. Only J pairs

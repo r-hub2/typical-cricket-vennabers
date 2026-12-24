@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="260"
+     viewBox="0 0 960 208" role="img" aria-labelledby="title description">
+  <title id="title">vennabers</title>
+  <desc id="description">Classification and regression calibration in R</desc>
+  <rect width="960" height="208" rx="16" fill="#122e29"/>
+  <g transform="translate(704 60)" opacity=".5">
+    <path d="M0 148V124H65V82H130V43H192V5H256 M37 148V138H100V105H164V65H227V28H256"
+          fill="none" stroke="#7ab69f" stroke-width="1.5"/>
+    <circle cx="130" cy="82" r="5" fill="#b3f3d9"/>
+    <circle cx="164" cy="105" r="5" fill="#b3f3d9"/>
+  </g>
+  <text x="36" y="106" fill="#fff" font-family="Georgia, 'Times New Roman', serif"
+        font-size="86" letter-spacing="-3">vennabers</text>
+  <text x="39" y="161" fill="#b3f3d9" font-family="'Helvetica Neue', Arial, sans-serif"
+        font-size="30">Classification and regression calibration in R</text>
+</svg>

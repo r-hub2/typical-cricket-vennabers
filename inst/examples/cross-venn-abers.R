@@ -1,7 +1,7 @@
 # Run from the checkout root after installation:
 # Rscript inst/examples/cross-venn-abers.R
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 set.seed(20260906)
 observations <- data.frame(x1 = rnorm(900L), x2 = rnorm(900L))
@@ -71,6 +71,6 @@ local({
 })
 
 # Cross output is a regularized event probability, with no public aggregate
-# interval. Individual fold diagnostics are available with type = "details".
+# bounds. Individual fold diagnostics are available with type = "details".
 # The combined probability inherits no IVAP perfect-calibration
 # guarantee and makes no confidence-interval coverage claim.

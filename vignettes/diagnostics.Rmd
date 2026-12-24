@@ -99,8 +99,10 @@ regression_map <- plot(regression)
 
 For workflows, `plot()` also accepts a frozen fit from `calibrate_workflow()`
 and the engine fit of a trained `calibrated_workflow()`, extracted with
-`workflows::extract_fit_engine()`. It draws the stored Venn-Abers calibrator
-with the loss stored at fitting as the default. See `?plot.venn_abers` for
+`workflows::extract_fit_engine()`: `plot(fit)` for the frozen fit and
+`plot(workflows::extract_fit_engine(fit))` for the trained workflow, since
+`plot()` on the trained workflow itself is a base R error. It draws the stored
+Venn-Abers calibrator with the loss stored at fitting as the default. See `?plot.venn_abers` for
 every family and for fits saved by earlier versions.
 
 ## Assessment graphics: held-out pairs

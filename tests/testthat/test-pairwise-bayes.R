@@ -27,17 +27,10 @@ testthat::test_that("pairwise joint Bayes scores complete coupled predictions", 
   saveRDS(list(fit = fitted, new = data, expected = prediction), path)
   testthat::expect_identical(predict(readRDS(path)$fit, data, type = "prob"), prediction)
   testthat::expect_lte(max(abs(rowSums(prediction) - 1)), 1e-8)
-  script <- tempfile(fileext = ".R")
-  log <- tempfile(fileext = ".log")
-  on.exit(unlink(c(script, log)), add = TRUE)
-  writeLines(c(installed_vennabers_lines(),
-    "library(workflows)",
+  run_vennabers_process(c("library(workflows)",
     paste0("saved <- readRDS(", deparse(path), ")"),
     "stopifnot(venn_abers_tuning(saved$fit)$joint$candidates$status == 'eligible',",
-    "  identical(predict(saved$fit, saved$new, type = 'prob'), saved$expected))"), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"),
-    c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_identical(status, 0L, info = paste(readLines(log), collapse = "\n"))
+    "  identical(predict(saved$fit, saved$new, type = 'prob'), saved$expected))"))
 })
 
 testthat::test_that("pairwise Bayes keeps local searches separate from global calibration", {
@@ -213,7 +206,7 @@ testthat::test_that("a missing pair excludes every global Bayes candidate", {
     classification = "ovo", model_training = "pairwise", loss = tune::tune("va_loss"),
     tuning = list(strategy = "joint", selection_split = split,
       calibration = calibration), seed = 4), data),
-    "Bayes needs at least 2 complete initial calibration candidates; found 0")
+    "Bayes needs at least 2 complete initial calibration candidates; found 0", fixed = TRUE)
 })
 
 testthat::test_that("one partial pair candidate cannot win a complete coupled search", {
@@ -227,8 +220,8 @@ testthat::test_that("one partial pair candidate cannot win a complete coupled se
     names(out) <- paste0(".pred_", object$classes)
     out
   }
-  register_reference_engine("logistic_reg", "classification", "pair_bayes_fit",
-    "pair_bayes_prob", "prob", engine = "pair_bayes_reference", new_model = FALSE)
+  register_reference_engine("logistic_reg", "classification", pair_bayes_fit,
+    pair_bayes_prob, "prob", engine = "pair_bayes_reference")
   data <- iris[c("Sepal.Length", "Species")]
   names(data)[2L] <- "truth"
   base <- workflows::workflow() |>
@@ -281,8 +274,8 @@ testthat::test_that("pure Grid joint still rejects local model resamples", {
     model = list(method = "grid", grid = data.frame(degree = 1:2), resamples = folds),
     joint_resamples = folds)
   testthat::expect_error(calibrated_workflow(base, "truth", classification = "ovo",
-    model_training = "pairwise", tuning = config), "omit `tuning\\$model\\$resamples`")
+    model_training = "pairwise", tuning = config), "or `joint_resamples`; omit `tuning$model$resamples`.", fixed = TRUE)
   attr(config, "vennabers_local_pair_joint") <- TRUE
   testthat::expect_error(calibrated_workflow(base, "truth", classification = "ovo",
-    model_training = "pairwise", tuning = config), "omit `tuning\\$model\\$resamples`")
+    model_training = "pairwise", tuning = config), "or `joint_resamples`; omit `tuning$model$resamples`.", fixed = TRUE)
 })

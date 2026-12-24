@@ -29,6 +29,7 @@
     "brier"
   ],
   "scope": "Manual log OvR (two classes via its multiclass component, three/four also via facade); binary reference components plus independent Brier normalization. Shared ovo-calibration/input tables; R rounding differences tested separately.",
+  "generator": "tools/generate-multiclass-fixtures.py",
   "fixture_sha256": {
     "ovo-calibration.csv": "a2d2b9c8c4a8e2bafdb0d10eccb9ac55a0d49aa012f6c1e5a27be69bd9ed5336",
     "ovo-input.csv": "fc448fd4201790e97ab81f547ad8ac885197e6123cd25eaae733baf93a774951",

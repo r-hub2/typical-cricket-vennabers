@@ -18,6 +18,21 @@
   }
 }
 
+.validate_regression_vector <- function(x, argument) {
+  if (!is.numeric(x) || !is.vector(x) || any(!is.finite(x))) {
+    stop("`", argument, "` must be a numeric vector of finite values.", call. = FALSE)
+  }
+}
+
+# One column of a Cross prediction matrix per fitted fold, in any order.
+.validate_fold_columns <- function(newdata, folds) {
+  columns <- colnames(newdata)
+  if (is.null(columns) || anyNA(columns) || any(!nzchar(columns)) ||
+      anyDuplicated(columns) || !setequal(columns, folds)) {
+    stop("`newdata` column names must be non-empty, unique, and match the fitted fold IDs.", call. = FALSE)
+  }
+}
+
 .validate_choice <- function(value, choices, argument) {
   if (!is.character(value) || !is.vector(value) || length(value) != 1L ||
       is.na(value) || !value %in% choices) {
@@ -56,7 +71,16 @@
                      ": names must be unique, nonmissing and nonempty; rename explicitly.", call. = FALSE)
 }
 
+.reject_missing_outcome <- function(y, outcome) {
+  missing <- which(is.na(y))
+  if (length(missing)) {
+    stop("Outcome ", sQuote(outcome), " must be nonmissing; it has ", length(missing), " missing value",
+         if (length(missing) > 1L) "s", " (", .row_list(missing), "). Remove these rows first.", call. = FALSE)
+  }
+}
+
 .validate_truth <- function(y, outcome, classification, mode) {
+  .reject_missing_outcome(y, outcome)
   if (mode == "regression") {
     .validate_regression_vector(y, paste0(outcome, " regression truth"))
     return(NULL)

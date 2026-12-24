@@ -13,7 +13,7 @@
                 error = function(e) stop(id, " base workflow probability prediction for original classes ",
                   paste(sQuote(classes), collapse = ", "), " and input columns ",
                   paste(sQuote(names(data)), collapse = ", "), ": ", conditionMessage(e), call. = FALSE))
-  .validate_base_probabilities(p, nrow(data), classes, id)
+  p <- .validate_base_probabilities(p, nrow(data), classes, id, row.names(data))
   if (!is.null(event)) return(as.double(p[[paste0(".pred_", event)]]))
   p <- as.matrix(p[paste0(".pred_", classes)])
   colnames(p) <- classes
@@ -21,21 +21,44 @@
   p
 }
 
-.validate_base_probabilities <- function(p, n, classes, id) {
+# Rows without a usable base value: an NA predictor or a novel level that the
+# engine turned into NA. NaN counts too, since R does not guarantee which of the
+# two an arithmetic on NA returns.
+.missing_rows <- function(p) if (is.null(dim(p))) is.na(p) else rowSums(is.na(p)) > 0
+
+.row_list <- function(rows, shown = 5L) {
+  paste0(if (length(rows) == 1L) "row " else "rows ", paste(utils::head(rows, shown), collapse = ", "),
+         if (length(rows) > shown) paste(" and", length(rows) - shown, "more"))
+}
+
+# Returns `p` with every missing row set to NA in all columns; any other invalid
+# value stops and names its rows. `rows` labels them.
+.validate_base_probabilities <- function(p, n, classes, id, rows = seq_len(n), missing_ok = TRUE) {
   .validate_names(names(p), paste(id, "base probability column"))
   expected <- paste0(".pred_", classes)
   if (is.data.frame(p) && nrow(p) != n) {
     stop(id, " base workflow probability prediction returned ", nrow(p),
          " rows for ", n, " input rows.", call. = FALSE)
   }
+  requirement <- paste0(id, " base workflow must return finite probabilities for original classes ",
+    paste(sQuote(classes), collapse = ", "), " in columns ", paste(sQuote(expected), collapse = ", "))
   if (!is.data.frame(p) || !setequal(names(p), expected) ||
-      !all(vapply(p, .valid_probability, logical(1))) ||
-      any(abs(rowSums(p) - 1) > 1e-8)) {
-    stop(id, " base workflow must return finite probabilities for original classes ",
-         paste(sQuote(classes), collapse = ", "), " in columns ",
-         paste(sQuote(expected), collapse = ", "), ".", call. = FALSE)
+      !all(vapply(p, function(x) is.vector(x) && (is.numeric(x) || all(is.na(x))), logical(1)))) {
+    stop(requirement, ".", call. = FALSE)
   }
-  invisible(NULL)
+  missing <- .missing_rows(p)
+  bad <- .invalid_probability_rows(p) | (missing & !missing_ok)
+  if (any(bad)) {
+    stop(requirement, "; ", .row_list(rows[bad]),
+         " outside [0, 1], nonfinite or not summing to 1.", call. = FALSE)
+  }
+  if (any(missing)) p[missing, ] <- NA_real_
+  p
+}
+
+.invalid_probability_rows <- function(p) {
+  p <- as.matrix(p)
+  !.missing_rows(p) & (rowSums(!is.finite(p) | p < 0 | p > 1) > 0 | !(abs(rowSums(p) - 1) <= 1e-8))
 }
 
 .base_numeric <- function(model, data, id) {
@@ -44,8 +67,39 @@
   if (!is.data.frame(p) || !identical(names(p), ".pred") || nrow(p) != nrow(data)) {
     stop(id, " base workflow must return one .pred column with one value per row.", call. = FALSE)
   }
-  .validate_regression_vector(p$.pred, paste(id, "base regression prediction"))
-  as.double(p$.pred)
+  .validate_base_numeric(p$.pred, paste(id, "base regression prediction"), row.names(data))
+}
+
+# Missing values pass; infinite ones stop and name their rows.
+.validate_base_numeric <- function(x, label, rows = seq_along(x)) {
+  if (!is.vector(x) || !(is.numeric(x) || is.logical(x) && all(is.na(x)))) {
+    stop("`", label, "` must be a numeric vector of finite values.", call. = FALSE)
+  }
+  bad <- is.infinite(x)
+  if (any(bad)) {
+    stop("`", label, "` must be a numeric vector of finite values; ", .row_list(rows[bad]), " infinite.", call. = FALSE)
+  }
+  as.double(x)
+}
+
+# The rows a calibrator or postprocessor can learn from. `rows` labels the
+# predictions; without any usable row there is nothing to learn.
+.usable_rows <- function(p, label, role = "calibration") {
+  usable <- !.missing_rows(p)
+  if (length(usable) && !any(usable)) {
+    stop(label, " base workflow returned a missing prediction for all ", length(usable), " ", role, " rows. ",
+         .missing_cause, call. = FALSE)
+  }
+  usable
+}
+
+.missing_cause <- paste("Usual causes are missing predictor values and factor levels absent from the training rows;",
+                        "impute them in the base workflow's recipe or remove the rows.")
+
+.warn_dropped <- function(rows, total, role = "calibration", label = NULL) {
+  rows <- sort(utils::type.convert(as.character(rows), as.is = TRUE))
+  warning(if (!is.null(label)) paste0(label, ": "), "Dropped ", length(rows), " of ", total, " ", role,
+          " rows with a missing base prediction (", .row_list(rows), "). ", .missing_cause, call. = FALSE)
 }
 
 .integration_prediction <- function(object, new_data, include_details = FALSE) {
@@ -74,6 +128,8 @@
 # component is binary over its two classes and checks each model's pair.
 .predict_component <- function(object, part, new_data, include_details) {
   requested <- object$parameters$requested
+  # Errors name rows by their position in `new_data`.
+  attr(new_data, "row.names") <- .set_row_names(nrow(new_data))
   pair <- !is.null(part$pair_id)
   task <- if (pair) .binary_task() else .task_for(requested)
   classes <- part$class_levels
@@ -82,7 +138,15 @@
     if (pair) .validate_pair_model(model, classes, .domain_label(part, id))
     task$pred(model, new_data, .domain_label(part, id), classes, event)
   }, function() task$empty(classes))
+  # A row missing from any source has no calibrated value. It is scored on a
+  # valid placeholder, so shapes and all other rows are untouched, then blanked.
+  missing <- Reduce(`|`, lapply(p, .missing_rows))
+  if (any(missing)) p <- lapply(p, function(x) {
+    if (is.matrix(x)) x[missing, ] <- 1 / ncol(x) else x[missing] <- .5
+    x
+  })
   result <- task$predict(part$calibrator, p, include_details, classes, event, object$loss)
+  if (any(missing)) result <- .blank_rows(result, which(missing))
   if (!include_details) return(result)
   details <- result$details
   if (!is.null(requested$model_training)) {
@@ -98,6 +162,15 @@
     }
   }
   result$details <- if (pair) .pair_details(part, details, mode) else details
+  result
+}
+
+.blank_rows <- function(result, rows) {
+  result$prediction[rows, ] <- NA_real_
+  for (table in intersect(c("details", "aggregate"), names(result))) {
+    values <- intersect(c("prediction", "lower", "upper", "probability"), names(result[[table]]))
+    result[[table]][result[[table]]$row %in% rows, values] <- NA_real_
+  }
   result
 }
 

@@ -1,7 +1,7 @@
 # Run against an installed package. Two audits of one fixed outer workflow:
 # check_outer_identities() for exact outer coverage, check_encoded_evaluation()
 # for decoded names and reconstructed metrics.
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 # Exact outer coverage: no notes, every assessment row once per resample
 # (including repeat IDs such as id2) with the single fixed .config, `metrics`
 # finite unsummarized estimates per resample, and the required saved extracts

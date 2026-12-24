@@ -1,10 +1,9 @@
-testthat::test_that("cross-multiclass-workflow", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
-source("helper-helpers.R")
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
+source("helper-helpers.R", local = TRUE)
 
-if (all(vapply(c("parsnip", "workflows", "rsample", "nnet"),
-               requireNamespace, logical(1), quietly = TRUE))) {
+testthat::test_that("cross multinomial workflows match the manual cross calibrator", {
+  skip_if_no_integration("nnet")
   data <- iris
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |> workflows::add_formula(truth ~ .) |>
@@ -33,10 +32,12 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "nnet"),
                 setequal(details$details$fold, names(state$models)))
     }
   }
-}
 
-if (all(vapply(c("parsnip", "workflows", "rsample", "recipes"),
-               requireNamespace, logical(1), quietly = TRUE))) {
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("cross-multiclass-workflow", {
+  skip_if_no_integration()
   close <- function(actual, expected) {
     stopifnot(identical(dim(actual), dim(expected)), all(is.finite(actual)),
               all(abs(actual - expected) <= 1e-10))
@@ -66,7 +67,7 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "recipes"),
     if (object$output == "tolerance") p <- p * (1 + 5e-9)
     p[rev(seq_along(p))]
   }
-  register_reference_engine("va_cross_multi", "classification", "cross_multi_fit", "cross_multi_prob", "prob")
+  register_reference_engine("va_cross_multi", "classification", cross_multi_fit, cross_multi_prob, "prob")
   spec <- parsnip::new_model_spec("va_cross_multi", args = list(), eng_args = NULL,
                                   mode = "classification", method = NULL, engine = "reference")
   make_plan <- function(data, held = list(1:7, 8:24, 25:60)) {
@@ -198,19 +199,19 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "recipes"),
   p <- as.matrix(do.call(rbind, held)[paste0("p", seq_along(classes))])
   colnames(p) <- classes
   ids <- rep(empty$id, vapply(held, nrow, 0L))
-  stopifnot(identical(message, error(cross_venn_abers(truth, p, ids), "Empty calibration")))
+  stopifnot(identical(message, error(cross_venn_abers(truth, p, ids), "Empty calibration for pair [a b, a.b] in fold [part3]")))
   stopifnot(audit$fits == before)
-}
 
-if (exists("cross_multi_fit")) {
   for (method in c("ovo", "ovr")) {
     before <- audit$fits
     absent <- data[data$truth != classes[1L], ]
-    error(generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = method), absent), "all classes")
+    error(generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = method), absent),
+      "Outcome 'truth' must contain all classes in the development data.")
     for (name in c("class", ".pred_yes")) {
       bad <- data
       levels(bad$truth)[1L] <- name
-      error(generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = method), bad), name)
+      error(generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = method), bad), paste0("Class '", name,
+        "' is reserved for native predictions"))
     }
     stopifnot(audit$fits == before)
     broken <- workflows::update_model(base, parsnip::set_engine(spec, "reference", output = "missing"))
@@ -263,9 +264,8 @@ if (exists("cross_multi_fit")) {
       splits = make_plan(tied, list(1L, 2:20, 21:40))), tied)
     stopifnot(nrow(predict(single, tied, type = "prob")) == 40L)
   }
-}
 
-if (exists("cross_multi_fit") && all(vapply(c("tune", "yardstick"), requireNamespace, logical(1), quietly = TRUE))) {
+  skip_if_no_integration("tune", "yardstick")
   example <- new.env()
   sys.source(system.file("examples", "calibrated-resampling.R", package = "vennabers"), example)
   check <- example$check_evaluation
@@ -342,9 +342,8 @@ if (exists("cross_multi_fit") && all(vapply(c("tune", "yardstick"), requireNames
     failed <- suppressWarnings(run(calibrated_workflow(failed_base, "truth", method = "cross",
       classification = method, seed = 33), make_outer(data)))
     stopifnot(nrow(tune::collect_notes(failed)) == 1L)
-    error(check(failed, make_outer(data), classification = method), "")
+    error(check(failed, make_outer(data), classification = method), "nrow(notes) == 0L")
   }
-}
 
   testthat::expect_true(TRUE)
 })

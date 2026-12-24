@@ -16,7 +16,7 @@ two_class_post <- function(strategy) list(method = "tailor_logistic", strategy =
       rsample::make_splits(list(analysis = setdiff(1:180, p), assessment = p), data)), c("one", "two", "three")))
 
 testthat::test_that("shared two-class Tailor logistic keeps multiclass class and tie rules", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   # Varied B/P rows train both learners; every C row and the new row share x = 0,
   # so held scores tie and balanced C truth gives exactly one half. Without an
   # intercept the base probability at x = 0 is exactly 1/2, which keeps the
@@ -55,7 +55,7 @@ testthat::test_that("shared two-class Tailor logistic keeps multiclass class and
 })
 
 testthat::test_that("shared two-class Tailor logistic plans fail before any learning", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- two_class_data(); base <- two_class_base(d)
   original <- getS3method("fit", "workflow", envir = asNamespace("generics"))
   registerS3method("fit", "workflow", function(object, ...) {
@@ -75,12 +75,12 @@ testthat::test_that("shared two-class Tailor logistic plans fail before any lear
     inner <- if (strategy == "holdout") "Holdout1" else "bad"
     testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", classification = classification,
       splits = two_class_va, postprocessing = post), d),
-      paste0("Inductive1 / ", inner, " tailor_logistic B/P plan: ", case$pattern))
+      paste0("^Inductive1 / ", inner, " tailor_logistic B/P plan: ", case$pattern))
   }
 })
 
 testthat::test_that("shared two-class Tailor logistic refuses failed fits without retry, none or omitted pairs", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- two_class_data(); base <- two_class_base(d)
   original <- probably::cal_estimate_logistic
   for (classification in c("ovo", "ovr")) for (strategy in c("holdout", "ensemble")) {
@@ -105,13 +105,15 @@ testthat::test_that("shared two-class Tailor logistic refuses failed fits withou
       }, .package = "probably")
       # An empty estimate list already breaks Tailor's own fit; the rest reach the P check.
       # A falsified rank also makes Tailor's own prediction warn before that check.
-      refused <- function() testthat::expect_error(generics::fit(spec, d), paste0("Inductive1 / ", inner, " tailor_logistic",
-        if (fault != "missing") ".*: P "), info = paste(classification, strategy, fault))
+      refused <- function() testthat::expect_error(generics::fit(spec, d), paste0("Inductive1 / ", inner,
+        " tailor_logistic (B=120, P=60): ", switch(fault, none = "P has no learned logistic state", missing = "",
+          rank = "P requires full design rank 2",
+            "P logistic fit did not converge")), fixed = TRUE, info = paste(classification, strategy, fault))
       if (fault == "rank") testthat::expect_warning(refused(), "prediction from rank-deficient fit") else refused()
       testthat::expect_identical(calls, target, info = paste(classification, strategy, fault))
     })
   }
-  # Real learned-state failures: constant P input, a separable tiny P, an unconverged B engine.
+  # Real learned-state failures: constant P input, a separable tiny P; an unconverged B engine only warns.
   constant <- d; constant$x <- constant$z <- 1
   formula_base <- workflows::workflow() |> workflows::add_formula(truth ~ .) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -126,23 +128,28 @@ testthat::test_that("shared two-class Tailor logistic refuses failed fits withou
   for (classification in c("ovo", "ovr")) local({
     testthat::expect_error(generics::fit(calibrated_workflow(formula_base, "truth", classification = classification,
       splits = two_class_va, postprocessing = two_class_post("holdout")), constant),
-      "Holdout1 tailor_logistic.*P requires full design rank 2")
+      "Inductive1 / Holdout1 tailor_logistic (B=120, P=60): P requires full design rank 2", fixed = TRUE)
     calls <- 0L
     testthat::local_mocked_bindings(cal_estimate_logistic = function(...) { calls <<- calls + 1L; original(...) }, .package = "probably")
     # Both glm warnings keep their context; the structural convergence check refuses the fit.
     testthat::expect_warning(testthat::expect_warning(testthat::expect_error(generics::fit(calibrated_workflow(formula_base, "truth",
       classification = classification, splits = tiny_va, postprocessing = tiny), separable_data),
-      "Inductive1 / Holdout1 tailor_logistic \\(B=60, P=10\\): P logistic fit did not converge to finite coefficients"),
+      "Inductive1 / Holdout1 tailor_logistic (B=60, P=10): P logistic fit did not converge to finite coefficients", fixed = TRUE),
       "Holdout1 tailor_logistic.*algorithm did not converge"), "Holdout1 tailor_logistic.*fitted probabilities numerically 0 or 1")
     testthat::expect_identical(calls, 1L)
-    testthat::expect_warning(testthat::expect_error(generics::fit(calibrated_workflow(unconverged_base, "truth",
+    warnings <- character()
+    unconverged <- withCallingHandlers(generics::fit(calibrated_workflow(unconverged_base, "truth",
       classification = classification, splits = two_class_va, postprocessing = two_class_post("ensemble")), d),
-      "Inductive1 / one tailor_logistic.*B engine did not converge"), "Inductive1 / one tailor_logistic.*algorithm did not converge")
+      warning = function(w) { warnings <<- c(warnings, conditionMessage(w)); invokeRestart("muffleWarning") })
+    testthat::expect_s3_class(unconverged, "workflow")
+    # Each inner B keeps glm's own warning with its pair context; vennabers adds none.
+    testthat::expect_true(any(grepl("Inductive1 / one tailor_logistic.*algorithm did not converge", warnings)))
+    testthat::expect_false(any(grepl("B engine|base engine", warnings)))
   })
 })
 
 testthat::test_that("Tailor's own fallback to no calibration is refused on every logistic path", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   # Without a schema, probably cannot build its formula for the class "a b";
   # Tailor then warns and stores no calibration, which must never be used.
   d <- data.frame(x = sin(1:240), truth = factor(rep(c("a b", "c", "c", "a b"), 60), levels = c("a b", "c")))
@@ -159,12 +166,12 @@ testthat::test_that("Tailor's own fallback to no calibration is refused on every
     context <- paste0(if (path == "pairwise") "pair_1 ", "Inductive1 / ", if (strategy == "holdout") "Holdout1" else "Fold1",
       " tailor_logistic")
     testthat::expect_warning(testthat::expect_error(generics::fit(do.call(calibrated_workflow, args), data),
-      paste0(context, ".*P has no learned logistic state")), paste0(context, ".*No calibration is applied"))
+      paste0("^", context, " .*: P has no learned logistic state")), paste0(context, ".*No calibration is applied"))
   }
 })
 
 testthat::test_that("shared two-class Tailor logistic B, P and C mutations keep their learning roles", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- two_class_data(); base <- two_class_base(d)
   for (classification in c("ovo", "ovr")) for (strategy in c("holdout", "ensemble")) {
     spec <- calibrated_workflow(base, "truth", classification = classification, splits = two_class_va,
@@ -195,7 +202,7 @@ testthat::test_that("shared two-class Tailor logistic B, P and C mutations keep 
 })
 
 testthat::test_that("shared two-class full compositions keep F roles and the source C values", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- two_class_data(); base <- two_class_base(d)
   # Positional plans relative to each local Q serve the source Q and F alike.
   relative <- function(strategy) list(method = "tailor_logistic", strategy = strategy, splits = function(data) {
@@ -243,7 +250,7 @@ testthat::test_that("shared two-class full compositions keep F roles and the sou
 })
 
 testthat::test_that("pairwise Tailor logistic refuses a failed class-pair postprocessor without a global result", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:240), truth = factor(rep(c("a", "b", "c", "a"), 60)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -264,7 +271,8 @@ testthat::test_that("pairwise Tailor logistic refuses a failed class-pair postpr
       if (calls == target) result$estimates[[1]]$estimate$converged <- FALSE
       result
     }, .package = "probably")
-    testthat::expect_error(generics::fit(spec, d), paste0("pair_2 Fold2 / ", inner, " tailor_logistic.*: P "),
+    testthat::expect_error(generics::fit(spec, d), paste0("^pair_2 Fold2 / ", inner, " tailor_logistic .*: P ",
+      if (fault == "none") "has no learned logistic state" else "logistic fit did not converge"),
       info = paste(strategy, fault))
     testthat::expect_identical(calls, target, info = paste(strategy, fault))
   })

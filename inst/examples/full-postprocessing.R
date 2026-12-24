@@ -4,7 +4,7 @@
 # after success only F workflows remain, alongside all source diagnostics.
 # Transfer to F changes the predictor distribution: split-calibration guarantees
 # do not automatically transfer. CVAR bounds remain descriptive VA bounds.
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 packages <- c("vennabers", "workflows", "recipes", "rsample", "tune", "yardstick", "tailor", "probably", "nnet")
 cases <- list()
 if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {

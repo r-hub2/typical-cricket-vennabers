@@ -18,7 +18,7 @@
 }
 \value{
 For \code{type = "response"}, a data frame with one row per value in \code{newdata} and three double
-columns: \code{lower} and \code{upper} are the Venn-Abers interval bounds,
+columns: \code{lower} and \code{upper} are the Venn-Abers bounds,
 and \code{probability} is the regularized event probability
 using the chosen loss. For \code{type = "class"}, an unnamed logical vector,
 \code{TRUE} when the final event probability is at least 0.5 and \code{FALSE}
@@ -28,7 +28,9 @@ otherwise. Zero observations return the same empty data-frame schema or
 For multiclass, \code{"response"} returns a numeric class-probability matrix
 in fitted factor-level order, retaining new-row order and matrix row names.
 \code{"class"} returns an unnamed factor with the stored levels; the first
-stored class wins exact ties. This also applies with exactly two classes,
+stored class wins among bitwise-equal maximum probabilities. Classes tied as
+exact fractions can differ in the last bit and then resolve to any of them
+(see \code{\link{venn_abers_one_hot}}). This also applies with exactly two classes,
 whereas binary vector ties select the event. Classes use the final probabilities
 of the fitted method. \code{\link{venn_abers_one_hot}} represents binary or
 multiclass class decisions as a one-hot matrix. For OvO, \code{"details"} returns a list
@@ -48,7 +50,7 @@ new rows retain these matrix, factor, list, and table schemas.
 Applies a fitted \code{\link{venn_abers}} calibrator to new uncalibrated
 probabilities from the same model and returns calibrated probabilities or
 predicted classes, preserving the order of \code{newdata}. For binary
-calibration it returns the Venn-Abers interval of two probabilities together
+calibration it returns the Venn-Abers bounds, a pair of probabilities, together
 with the regularized event probability that merges them according to
 \code{loss}; multiclass calibration returns a class-probability matrix. Use
 \code{\link{predict.cross_venn_abers}} for a Cross calibrator, which needs one
@@ -57,7 +59,7 @@ probability column per retained fold model.
 \details{
 Log-loss regularization is \code{upper / (1 - lower + upper)}. Brier
 regularization is \code{upper + (lower^2 - upper^2) / 2}. Changing loss does
-not change the interval endpoints or mutate the fitted calibrator. New
+not change the endpoints or mutate the fitted calibrator. New
 probabilities are never rounded, even if calibration used \code{precision}.
 Input names are not alignment keys. The endpoints are Venn-Abers bounds,
 not confidence intervals. The probability column can be passed to the
@@ -82,7 +84,7 @@ intervals. Binary Brier regularization does not imply optimality for the final
 multiclass Brier score or guarantee improvement in assessment scores.
 }
 \seealso{\code{vignette("method", package = "vennabers")} explains the
-interval and the merger into one probability;
+pair of bounds and the merger into one probability;
 \code{vignette("manual-calibration", package = "vennabers")} shows prediction
 in a worked example.
 

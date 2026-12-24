@@ -1,6 +1,5 @@
 testthat::test_that("sized pair and search fits replay on outer workers and restore without learning", {
-  for (pkg in c("tune", "yardstick", "future", "recipes", "dials")) testthat::skip_if_not_installed(pkg)
-  testthat::skip_if_not(worker_replay_available())
+  skip_if_no_integration("tune", "yardstick", "future", "dials")
   # Outputs plus every stored plan with U and the resolved counts; for searches
   # also the selections, roles and costs.
   snapshot <- function(fit, new, schema = NULL) {

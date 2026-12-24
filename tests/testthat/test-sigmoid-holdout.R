@@ -114,7 +114,7 @@ testthat::test_that("a line-search stop is kept only at a stationary point; othe
     testthat::expect_true(kept$converged)
     # Away from the optimum, or at a nonfinite point, the same stop is nonconvergence.
     for (shift in list(c(.05, 0), c(0, -.05), c(NaN, 0))) {
-      testthat::expect_error(fit_after_stop(spec, shift), "Inductive1 / Holdout1 sigmoid.*P fit did not converge",
+      testthat::expect_error(fit_after_stop(spec, shift), "Inductive1 / Holdout1 sigmoid (B=44, P=20): sigmoid P fit did not converge", fixed = TRUE,
         info = paste(input, toString(shift)))
     }
   }
@@ -128,16 +128,20 @@ testthat::test_that("sigmoid rejects incompatible workflows and invalid local le
   post <- list(method = "sigmoid", strategy = "holdout", prop = .3, sigmoid_input = "glm_link")
   for (input in list(NULL, NA_character_, "link", c("probability", "glm_link"))) {
     bad <- post; bad["sigmoid_input"] <- list(input)
-    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = bad), "sigmoid_input")
+    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = bad),
+      "`postprocessing$sigmoid_input` must be one of: probability, glm_link.", fixed = TRUE)
   }
   configured <- workflows::add_tailor(base, tailor::tailor() |> tailor::adjust_probability_threshold(.5))
-  testthat::expect_error(calibrated_workflow(configured, "truth", postprocessing = post), "sigmoid B.*without a postprocessor")
+  testthat::expect_error(calibrated_workflow(configured, "truth", postprocessing = post),
+    "sigmoid B requires a base workflow without a postprocessor.", fixed = TRUE)
   for (family in list(binomial("probit"), quasibinomial(), "gaussian")) {
     bad <- workflows::update_model(base, parsnip::logistic_reg() |> parsnip::set_engine("glm", family = family))
-    testthat::expect_error(calibrated_workflow(bad, "truth", postprocessing = post), "sigmoid glm_link B.*binomial")
+    testthat::expect_error(calibrated_workflow(bad, "truth", postprocessing = post),
+      "sigmoid glm_link B requires a binomial GLM workflow with logit link.", fixed = TRUE)
   }
   bad <- workflows::update_model(base, parsnip::logistic_reg(engine = "glmnet"))
-  testthat::expect_error(calibrated_workflow(bad, "truth", postprocessing = post), "sigmoid glm_link B")
+  testthat::expect_error(calibrated_workflow(bad, "truth", postprocessing = post),
+    "sigmoid glm_link B requires a binomial GLM workflow with logit link.", fixed = TRUE)
   spec <- calibrated_workflow(base, "truth", seed = 24, postprocessing = post)
   fitted <- generics::fit(spec, d)
   original <- getS3method("predict", "workflow", envir = asNamespace("workflows"))
@@ -146,22 +150,25 @@ testthat::test_that("sigmoid rejects incompatible workflows and invalid local le
       p <- original(object, new_data, type = type, ...)
       if (inherits(workflows::extract_spec_parsnip(object), "vennabers")) return(p)
       if (fault == "missing") return(if (type == "raw") p[-1L] else p[-1L, ])
-      if (type == "raw") p[1] <- Inf else p[[1]][1] <- NaN
+      if (type == "raw") p[1] <- Inf else p[[1]][1] <- Inf
       p
     }
     registerS3method("predict", "workflow", corrupt, envir = asNamespace("stats"))
     on.exit(registerS3method("predict", "workflow", original, envir = asNamespace("stats")), add = TRUE)
     requested <- post; requested$sigmoid_input <- input
     spec <- calibrated_workflow(base, "truth", seed = 24, postprocessing = requested)
-    testthat::expect_error(generics::fit(spec, d), "Inductive1 / Holdout1 sigmoid.*P")
-    if (input == "glm_link") testthat::expect_error(predict(fitted, d, type = "prob"), "Inductive1 / Holdout1 sigmoid.*prediction")
+    testthat::expect_error(generics::fit(spec, d),
+      "^Inductive1 / Holdout1 sigmoid \\(B=44, P=20\\): (`sigmoid glm_link P`|sigmoid P (input|base workflow)) ")
+    if (input == "glm_link") testthat::expect_error(predict(fitted, d, type = "prob"),
+      "^Inductive1 base workflow .*: Inductive1 / Holdout1 sigmoid .*: (`sigmoid glm_link prediction`|sigmoid prediction input) must")
   })
   # A failed optimizer cannot be accepted merely because it returns coefficients.
   original_optim <- stats::optim
   testthat::local_mocked_bindings(optim = function(...) {
     result <- original_optim(...); result$convergence <- 1L; result
   }, .package = "stats")
-  testthat::expect_error(generics::fit(spec, d), "Inductive1 / Holdout1 sigmoid.*P fit did not converge")
+  testthat::expect_error(generics::fit(spec, d),
+    "Inductive1 / Holdout1 sigmoid (B=44, P=20): sigmoid P fit did not converge", fixed = TRUE)
 })
 
 testthat::test_that("both events and VA methods preserve sigmoid maps, options and data roles", {
@@ -285,7 +292,7 @@ testthat::test_that("sigmoid learns once on B/P and predicts once per nonempty s
     post <- list(method = "sigmoid", strategy = "holdout", sigmoid_input = "probability",
       splits = function(data) rsample::make_splits(positions, data))
     testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), d),
-      "Inductive1 / Holdout1 sigmoid B/P plan")
+      "Inductive1 / Holdout1 sigmoid B/P plan", fixed = TRUE)
     testthat::expect_length(audit$fits, 0L)
   }
 })

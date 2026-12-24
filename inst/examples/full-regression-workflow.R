@@ -1,5 +1,5 @@
 # Fixed-setting IVAR/CVAR full-model transfer. Python 1.5.4 exposes this option
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 # in the exported lower VennAbersCV class, not its regression facade.
 packages <- c("vennabers", "parsnip", "workflows", "recipes", "rsample")
 examples <- list()

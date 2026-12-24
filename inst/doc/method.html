@@ -350,7 +350,11 @@ says</a></li>
 <li><a href="#one-probability-from-two" id="toc-one-probability-from-two">One probability from two</a></li>
 <li><a href="#cross-venn-abers" id="toc-cross-venn-abers">Cross
 Venn-Abers</a></li>
-<li><a href="#multiclass-calibration" id="toc-multiclass-calibration">Multiclass calibration</a></li>
+<li><a href="#multiclass-calibration" id="toc-multiclass-calibration">Multiclass calibration</a>
+<ul>
+<li><a href="#choosing-one-vs-one-or-one-vs-rest" id="toc-choosing-one-vs-one-or-one-vs-rest">Choosing one-vs-one or
+one-vs-rest</a></li>
+</ul></li>
 <li><a href="#regression" id="toc-regression">Regression</a></li>
 <li><a href="#in-practice" id="toc-in-practice">In practice</a></li>
 <li><a href="#references" id="toc-references">References</a></li>
@@ -660,6 +664,33 @@ coupled class probabilities from the pair results.</p>
 guarantee covers only new cases from one of the pair’s two classes. No
 validity guarantee is claimed for the coupled or normalized class
 probabilities; Manokhin (2017) reports their accuracy empirically.</p>
+<div id="choosing-one-vs-one-or-one-vs-rest" class="section level3">
+<h3>Choosing one-vs-one or one-vs-rest</h3>
+<p>Neither method is better in general. If you can, score the final
+class probabilities of both on data kept for this choice, not on the
+final assessment data. Without such data, these differences can
+decide:</p>
+<ul>
+<li><strong>Start with one-vs-one.</strong> It is the published method
+and the default of <code>venn_abers()</code> and
+<code>cross_venn_abers()</code>; workflows need
+<code>classification = &quot;ovo&quot;</code>. Only with it can a workflow train a
+separate model per class pair
+(<code>model_training = &quot;pairwise&quot;</code>).</li>
+<li><strong>Consider one-vs-rest for many or rare classes.</strong>
+One-vs-one fits <span class="math inline">\(K(K - 1) / 2\)</span>
+calibrators, each only on the rows of its two classes, so a pair of rare
+classes is calibrated on few rows. With Cross, every pair also needs at
+least one row in every fold. One-vs-rest fits <span class="math inline">\(K\)</span> calibrators, each on all calibration
+rows. A rare class still has few events there.</li>
+<li><strong>Use one-vs-rest if you need the binary bounds</strong> of
+“this class or any other”. With Inductive calibration, the validity
+guarantee above, with its conditions, applies to each of these
+subproblems for new cases of any class, before the probabilities are
+normalized. For a one-vs-one pair it only applies to new cases from the
+pair’s two classes.</li>
+</ul>
+</div>
 </div>
 <div id="regression" class="section level2">
 <h2>Regression</h2>
@@ -688,13 +719,14 @@ then uses <span class="math inline">\(m = \lfloor \epsilon (k + 1) / 2
 <p>Petej and Vovk (2026, Theorem 4) show for i.i.d. observations and
 <span class="math inline">\(2m &lt; k\)</span> that the winsorized
 outcome <span class="math inline">\(Y&#39;\)</span> (the outcome clipped
-to <span class="math inline">\([a, b]\)</span>) equals <span class="math inline">\(Y\)</span> with probability at least <span class="math inline">\(1 - 2m / (k + 1)\)</span>. They also show that a
-selector within <span class="math inline">\([L, U]\)</span> is
-auto-calibrated for <span class="math inline">\(Y&#39;\)</span>: <span class="math inline">\(E(Y&#39; \mid S) = S\)</span>. As in the binary
-case, the selector depends on the unknown outcome. The bounds concern a
-regularized conditional expectation. They are <strong>not a prediction
-interval</strong>: nothing says that a future outcome falls between
-<code>lower</code> and <code>upper</code> with probability <span class="math inline">\(1 - \epsilon\)</span>.</p>
+to <span class="math inline">\([a, b]\)</span>) equals <span class="math inline">\(Y\)</span> with probability at least <span class="math inline">\(1 - 2m / (k + 1)\)</span>. They also show that
+there is a selector <span class="math inline">\(S\)</span> within <span class="math inline">\([L, U]\)</span> that is auto-calibrated for <span class="math inline">\(Y&#39;\)</span>: <span class="math inline">\(E(Y&#39; \mid S) = S\)</span>. As in the binary
+case, this selector depends on the unknown outcome, and other values in
+<span class="math inline">\([L, U]\)</span> need not be calibrated. The
+bounds concern a regularized conditional expectation. They are
+<strong>not a prediction interval</strong>: nothing says that a future
+outcome falls between <code>lower</code> and <code>upper</code> with
+probability <span class="math inline">\(1 - \epsilon\)</span>.</p>
 <p>The point prediction merges the bounds with weights <span class="math inline">\(w_L = L - a\)</span> and <span class="math inline">\(w_U = b - U\)</span>: <span class="math display">\[\hat y = \frac{w_L L + w_U U}{w_L +
 w_U},\]</span> the approximate minimax merger of Petej and Vovk (2026,
 formula 6). If both weights are zero, the package uses the midpoint
@@ -760,7 +792,8 @@ inductive and cross Venn-Abers predictors. <em>Proceedings of the Sixth
 Workshop on Conformal and Probabilistic Prediction and
 Applications</em>, PMLR 60, 228–240. <a href="https://proceedings.mlr.press/v60/manokhin17a.html" class="uri">https://proceedings.mlr.press/v60/manokhin17a.html</a></p>
 <p>Petej, I. and Vovk, V. (2026). Inductive Venn-Abers and related
-regressors. <em>arXiv preprint</em> 2605.06646. <a href="doi:10.48550/arXiv.2605.06646" class="uri">doi:10.48550/arXiv.2605.06646</a></p>
+regressors. <em>Proceedings of the Fifteenth Symposium on Conformal and
+Probabilistic Prediction with Applications</em>, PMLR 329, 28–61. <a href="https://proceedings.mlr.press/v329/petej26a.html" class="uri">https://proceedings.mlr.press/v329/petej26a.html</a></p>
 <p>Platt, J. C. (2000). Probabilities for SV machines. In A. J. Smola,
 P. L. Bartlett, B. Schölkopf and D. Schuurmans (Eds.), <em>Advances in
 Large Margin Classifiers</em>, 61–74. MIT Press.</p>

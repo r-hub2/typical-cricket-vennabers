@@ -1,23 +1,12 @@
-testthat::test_that("frozen-processes", {
 library(vennabers)
 
-packages <- c("workflows", "parsnip", "recipes", "rsample", "hardhat", "rlang",
-              "tibble", "withr", "generics", "tidyselect")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
-  run <- function(code) {
-    script <- tempfile(fileext = ".R")
-    log <- tempfile(fileext = ".log")
-    on.exit(unlink(c(script, log)), add = TRUE)
-    writeLines(c(paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"), code), script)
-    status <- system2(file.path(R.home("bin"), "Rscript"),
-                       c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-    if (status != 0L) stop(paste(readLines(log), collapse = "\n"))
-  }
-  post_available <- all(vapply(c("tailor", "probably"), requireNamespace, logical(1), quietly = TRUE))
+testthat::test_that("frozen-processes", {
+  skip_if_no_integration()
+  post_available <- packages_available("tailor", "probably")
   for (post in if (post_available) c(FALSE, TRUE) else FALSE) {
     path <- tempfile(fileext = ".rds")
     on.exit(unlink(path), add = TRUE)
-    prefix <- c('library(vennabers)', paste0('post <- ', post))
+    prefix <- paste0('post <- ', post)
     guards <- c(
       'trace("glm.fit", where = asNamespace("stats"), tracer = quote(stop("Unexpected model learning")), print = FALSE)',
       'trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected workflow learning")), print = FALSE)',
@@ -27,7 +16,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
     outputs <- c(
       'outputs <- function(fit, new) lapply(c("log", "brier"), function(loss) list(prob = predict(fit, new, loss = loss), class = predict(fit, new, type = "class", loss = loss), details = venn_abers_details(fit, new, loss = loss)))'
     )
-    run(c(prefix,
+    run_vennabers_process(c(prefix,
       'set.seed(830)',
       'd <- data.frame(x = rnorm(240), z = rnorm(240))',
       'd$truth <- factor(ifelse(runif(240) < plogis(d$x), "yes", "no"), levels = c("yes", "no"))',
@@ -43,7 +32,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
       'new <- d[201:240, c("x", "z")]', outputs,
       paste0('saveRDS(list(fit = fit, new = new, expected = outputs(fit, new), empty = outputs(fit, new[0, ]), single = outputs(fit, new[1, , drop = FALSE])), ', deparse(path), ')')
     ))
-    run(c(prefix, guards, outputs,
+    run_vennabers_process(c(prefix, guards, outputs,
       'trace("venn_abers", where = asNamespace("vennabers"), tracer = quote(stop("Unexpected calibration learning")), print = FALSE)',
       paste0('saved <- readRDS(', deparse(path), ')'),
       'stopifnot(identical(saved$expected, outputs(saved$fit, saved$new)), identical(saved$empty, outputs(saved$fit, saved$new[0, ])), identical(saved$single, outputs(saved$fit, saved$new[1, , drop = FALSE])))',
@@ -51,7 +40,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
     ))
     unlink(path)
   }
-})
 
+  skip_if_no_packages("tailor", "probably")
   testthat::expect_true(TRUE)
 })

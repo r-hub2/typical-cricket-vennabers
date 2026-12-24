@@ -1,6 +1,6 @@
 testthat::test_that("cross-regression-parity", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 read_fixture <- function(name, text_columns) {
   result <- read.csv(file.path("extdata", name),

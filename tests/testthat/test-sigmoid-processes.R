@@ -1,11 +1,11 @@
 testthat::test_that("Sigmoid holdouts produce complete native outer results", {
-  for (pkg in c("tune", "yardstick", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "yardstick")
   source(system.file("examples", "sigmoid-holdout.R", package = "vennabers"), local = new.env())
   testthat::expect_true(TRUE)
 })
 
 testthat::test_that("Sigmoid schemas and full predictive state survive fresh R without learning", {
-  for (pkg in c("workflows", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration()
   original <- data.frame(x = sin(1:160), truth = factor(rep(c("a b", "a.b", "a.b", "a b"), 40)))
   names(original) <- c("input value", ".pred_class")
   schema <- venn_abers_schema(original, ".pred_class", event_level = "second")
@@ -35,12 +35,10 @@ testthat::test_that("Sigmoid schemas and full predictive state survive fresh R w
     testthat::expect_identical(decoded$postprocessing[[1]]$sigmoid_class, schema$class_levels[2])
     records[[paste(input, method)]] <- list(fit = fit, new = new, expected = outputs(fit, new))
   }
-  rds <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(rds, script, log)), add = TRUE)
+  rds <- tempfile(fileext = ".rds")
+  on.exit(unlink(rds), add = TRUE)
   saveRDS(records, rds)
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers)",
+  run_vennabers_process(c(
     "guard <- function(...) stop('Unexpected learning or plan resolution')",
     "loadNamespace('workflows')",
     "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
@@ -49,13 +47,11 @@ testthat::test_that("Sigmoid schemas and full predictive state survive fresh R w
     paste0("outputs <- ", paste(deparse(outputs), collapse = "\n")),
     paste0("records <- readRDS(", deparse(rds), ")"),
     "for (r in records) stopifnot(identical(r$expected, outputs(r$fit, r$new)))"
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(readLines(log), collapse = "\n"))
+  ))
 })
 
 testthat::test_that("GLM-link Sigmoid completes all 16 fixed compositions natively, layer by layer and from RDS", {
-  for (pkg in c("workflows", "recipes", "rsample", "tune", "yardstick")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "yardstick")
   checker <- new.env()
   sys.source(system.file("examples", "check-encoded-evaluation.R", package = "vennabers"), checker)
   cl <- factor(rep(c("a", "b", "c"), length.out = 480))
@@ -216,15 +212,14 @@ testthat::test_that("GLM-link Sigmoid completes all 16 fixed compositions native
       details = venn_abers_details(fit, batch))
   })
   for (key in names(records)) records[[key]]$expected <- snapshot(records[[key]]$fit, records[[key]]$new)
-  saved <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
-  workers <- worker_replay_available()
+  saved <- tempfile(fileext = ".rds")
+  on.exit(unlink(saved), add = TRUE)
+  workers <- packages_available("future")
   saveRDS(list(records = records, snapshot = snapshot, replay = if (workers) replay), saved)
   guarded <- c(workflows = "fit.workflow", stats = "optim", stats = "glm.fit", recipes = "prep.recipe",
     rsample = "initial_split", rsample = "vfold_cv")
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers); loadNamespace('workflows')",
+  run_vennabers_process(c(
+    "loadNamespace('workflows')",
     sprintf("trace('%s', where = asNamespace('%s'), tracer = quote(stop('Unexpected learning or planning')), print = FALSE)",
       guarded, names(guarded)),
     paste0("s <- readRDS(", deparse(saved), ")"),
@@ -232,7 +227,6 @@ testthat::test_that("GLM-link Sigmoid completes all 16 fixed compositions native
     # The most composed GLM-link cell must also rebuild identically on two outer workers.
     if (workers) worker_replay("yardstick::metric_set(yardstick::brier_class, yardstick::mn_log_loss)",
       c("vennabers", "stats"), guarded)
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(readLines(log), collapse = "\n"))
+  ))
+  skip_if_no_packages("future")
 })

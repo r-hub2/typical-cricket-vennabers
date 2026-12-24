@@ -1,5 +1,5 @@
 # Fixed binary settings; the same permitted splits compare two procedures.
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 packages <- c("parsnip", "workflows", "hardhat", "rsample", "recipes", "rlang",
               "tibble", "withr", "generics", "tidyselect")
 if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({

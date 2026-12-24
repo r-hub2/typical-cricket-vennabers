@@ -3,6 +3,15 @@
   "numpy": "2.5.3",
   "scipy": "1.18.1",
   "source": "https://github.com/scikit-learn/scikit-learn/blob/1.7.2/sklearn/calibration.py",
+  "commit": "25dee604bae18205b01548348388baf7a1cdfe0e",
   "generator": "tests/testthat/extdata/generate-sigmoid-reference.py",
-  "absolute_tolerance": 1e-07
+  "absolute_tolerance": 1e-07,
+  "fixture_sha256": {
+    "sigmoid-line-search.csv": "9944b5cd3cc719f48ad9f8109ccea967e6a83c08dcf84a30099b46d9dc75194b",
+    "sigmoid-reference.csv": "a555ef92c601d41e147eaa13b43123548be9c31fb31ad0787dba3ebf05327918"
+  },
+  "fixture_origin": {
+    "sigmoid-reference.csv": "Written by the generator named in this record.",
+    "sigmoid-line-search.csv": "Not written by any generator and cannot be regenerated. Captured on 2026-09-30 (commit 06f9227) from a 200-row pairwise Sigmoid P set of the v0.9 tuning acceptance on which L-BFGS-B ends in ABNORMAL_TERMINATION_IN_LNSRCH at the optimum; the capture script was not kept. Its hash pins the stored file."
+  }
 }

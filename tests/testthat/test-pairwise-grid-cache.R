@@ -1,5 +1,5 @@
 testthat::test_that("joint Cartesian grids fit each pair candidate once per resample", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- iris
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>
@@ -35,7 +35,7 @@ testthat::test_that("joint Cartesian grids fit each pair candidate once per resa
 })
 
 testthat::test_that("Cross full grids reuse raw predictions across calibration choices", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- droplevels(iris[iris$Species != "virginica", ])
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>
@@ -77,7 +77,7 @@ testthat::test_that("Cross full grids reuse raw predictions across calibration c
 })
 
 testthat::test_that("failed pair fits exclude every dependent combination without retrying", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- iris
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>
@@ -96,7 +96,7 @@ testthat::test_that("failed pair fits exclude every dependent combination withou
 })
 
 testthat::test_that("stochastic pair fits are independent of Cartesian candidate order", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   fit_base <- vennabers:::.fit_base_model
   base_probability <- vennabers:::.base_probability
   testthat::local_mocked_bindings(

@@ -63,6 +63,7 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
   # A trained workflow flag alone does not prove an attached postprocessor is fitted.
   post <- tryCatch(workflows::extract_postprocessor(fitted_workflow), error = function(e) NULL)
   if (!is.null(post)) {
+    .frozen_tailor_adjustments(post)
     post <- workflows::extract_postprocessor(fitted_workflow, estimated = TRUE)
     if (nrow(generics::tidy(post)) && !tailor::tailor_fully_trained(post)) {
       stop("Frozen workflow postprocessor must be fully trained.", call. = FALSE)
@@ -84,6 +85,7 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
                           # on the same `sources` contract as matched/full calibrated_workflow() fits.
                           sources = c(Inductive1 = "Inductive1")),
                      class = c("vennabers_frozen", "vennabers_fit"))
+  if (is.data.frame(data_calibration)) .reject_missing_outcome(data_calibration[[outcome]], outcome)
   input <- .frozen_data(state, data_calibration, "calibration")
   if (!nrow(input)) stop("Frozen calibration data must be nonempty.", call. = FALSE)
   truth <- data_calibration[[outcome]]
@@ -93,9 +95,15 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
     stop("Frozen calibration outcome ", sQuote(outcome), " must be a nonmissing factor with trained classes ",
          paste(sQuote(classes), collapse = ", "), ".", call. = FALSE)
   }
+  # Errors and warnings name rows by their position in `data_calibration`.
+  attr(input, "row.names") <- .set_row_names(nrow(input))
   if (regression) {
-    resolved <- .regression_moderation(nrow(input), m, epsilon)
+    .regression_moderation(nrow(input), m, epsilon)
     prediction <- .base_numeric(fitted_workflow, input, "Frozen calibration")
+    usable <- .usable_rows(prediction, "Frozen calibration")
+    truth <- truth[usable]
+    prediction <- prediction[usable]
+    resolved <- .regression_moderation(length(truth), m, epsilon)
     state$calibrator <- .venn_abers_regression(truth, prediction, m, epsilon)
     state$parameters$effective$m <- resolved$m
     state$parameters$effective$epsilon <- resolved$epsilon
@@ -103,15 +111,39 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
     truth <- factor(truth, levels = classes)
     if (multiclass) .multiclass_eligibility(truth, classification)
     probability <- .base_probability(fitted_workflow, input, classes, event, "Frozen calibration")
+    usable <- .usable_rows(probability, "Frozen calibration")
+    if (!all(usable)) {
+      truth <- truth[usable]
+      probability <- if (multiclass) probability[usable, , drop = FALSE] else probability[usable]
+    }
     state$calibrator <- if (multiclass) venn_abers(truth, probability, precision = precision, method = classification) else
       venn_abers(truth == event, probability, precision = precision)
   }
   state$columns <- c(state$predictors, outcome)
-  state$calibration_size <- nrow(input)
+  if (!all(usable)) .warn_dropped(which(!usable), nrow(input))
+  state$calibration_size <- sum(usable)
   packages <- unique(c("vennabers", names(.integration_versions), generics::required_pkgs(fitted_workflow)))
   state$versions <- c(R = as.character(getRversion()),
                       vapply(packages, function(p) as.character(utils::packageVersion(p)), ""))
   state
+}
+
+# Venn-Abers replaces the workflow's final output, so a Tailor adjustment that
+# acts on that output would be silently lost. Calibration adjustments only shape
+# the score Venn-Abers calibrates and are kept; every other adjustment is refused.
+.frozen_tailor_adjustments <- function(post) {
+  kinds <- vapply(post$adjustments, function(step) class(step)[1L], "")
+  refused <- unique(kinds[!kinds %in% c("probability_calibration", "numeric_calibration")])
+  if (!length(refused)) return(invisible())
+  known <- c(probability_threshold = "adjust_probability_threshold()",
+             equivocal_zone = "adjust_equivocal_zone()",
+             numeric_range = "adjust_numeric_range()",
+             predictions_custom = "adjust_predictions_custom()")
+  named <- vapply(refused, function(kind) if (kind %in% names(known)) known[[kind]] else sQuote(kind), "")
+  stop("Frozen workflow postprocessor contains ", paste(named, collapse = ", "),
+       ", which acts on the final prediction that Venn-Abers replaces; its effect would be lost. ",
+       "Remove it and apply any threshold or range to the calibrated predictions. ",
+       "Only adjust_probability_calibration() and adjust_numeric_calibration() are kept.", call. = FALSE)
 }
 
 .frozen_data <- function(object, data, stage = "prediction") {

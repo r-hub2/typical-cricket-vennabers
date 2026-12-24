@@ -1,5 +1,5 @@
 testthat::test_that("Tailor holdouts reproduce complete public workflows and the VA core", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(seq_len(160)), truth = factor(rep(c("yes", "no", "no", "yes"), 40)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -18,7 +18,7 @@ testthat::test_that("Tailor holdouts reproduce complete public workflows and the
 })
 
 testthat::test_that("Tailor cannot hide invalid base probabilities during fit or predict", {
-  for (pkg in c("workflows", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:160), truth = factor(rep(c("a", "b", "b", "a"), 40)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -34,12 +34,14 @@ testthat::test_that("Tailor cannot hide invalid base probabilities during fit or
   testthat::local_mocked_bindings(predict.model_fit = corrupt, .package = "parsnip")
   registerS3method("predict", "model_fit", corrupt, envir = asNamespace("stats"))
   on.exit(registerS3method("predict", "model_fit", original, envir = asNamespace("stats")), add = TRUE)
-  testthat::expect_error(generics::fit(spec, d), "Tailor.*probabilit")
-  testthat::expect_error(predict(fit, d["x"], type = "prob"), "Tailor.*probabilit")
+  testthat::expect_error(generics::fit(spec, d),
+    "Inductive1 / Holdout1 tailor_logistic (B=88, P=40): Tailor input base workflow must return finite probabilities", fixed = TRUE)
+  testthat::expect_error(predict(fit, d["x"], type = "prob"),
+    "Inductive1 / Holdout1 tailor_logistic (B=88, P=40): Tailor input base workflow must return finite probabilities", fixed = TRUE)
 })
 
 testthat::test_that("only the requested, learned and converged Tailor method is accepted", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:160), truth = factor(rep(c("a", "b", "b", "a"), 40)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -50,24 +52,26 @@ testthat::test_that("only the requested, learned and converged Tailor method is 
   auto <- generics::fit(calibrated_workflow(base, "truth", seed = 24, postprocessing = post), d)
   testthat::expect_identical(predict(fit, d, type = "prob"), predict(auto, d, type = "prob"))
   testthat::expect_length(workflows::extract_tailor(workflows::extract_fit_engine(fit)$models[[1]])$adjustments, 1)
-  testthat::expect_error(calibrated_workflow(configured, "truth"), "postprocessor")
-  for (bad in list(tailor::tailor() |> tailor::adjust_probability_threshold(.5),
-                  tailor::tailor() |> tailor::adjust_probability_calibration(method = "logistic", smooth = TRUE),
-                  canonical |> tailor::adjust_probability_threshold(.5),
-                  tailor::tailor() |> tailor::adjust_probability_calibration(method = "logistic", smooth = FALSE, extra = 1))) {
-    testthat::expect_error(calibrated_workflow(workflows::add_tailor(base, bad), "truth", postprocessing = post), "[Tt]ailor")
+  testthat::expect_error(calibrated_workflow(configured, "truth"),
+    "Additional workflow postprocessors require an explicit matching `postprocessing` request.", fixed = TRUE)
+  for (case in list(
+    list(tailor::tailor() |> tailor::adjust_probability_threshold(.5),
+         "Postprocessing Tailor arguments must be exactly method='logistic', smooth=FALSE."),
+    list(tailor::tailor() |> tailor::adjust_probability_calibration(method = "logistic", smooth = TRUE),
+         "Postprocessing Tailor step must match the untrained canonical logistic step."),
+    list(canonical |> tailor::adjust_probability_threshold(.5),
+         "Postprocessing requires exactly one untrained canonical Tailor logistic step with smooth=FALSE."),
+    list(tailor::tailor() |> tailor::adjust_probability_calibration(method = "logistic", smooth = FALSE, extra = 1),
+         "Postprocessing Tailor arguments must be exactly method='logistic', smooth=FALSE."))) {
+    testthat::expect_error(calibrated_workflow(workflows::add_tailor(base, case[[1L]]), "truth", postprocessing = post),
+                           case[[2L]], fixed = TRUE)
   }
   learned <- workflows::extract_tailor(workflows::extract_fit_engine(fit)$models[[1]])
-  testthat::expect_error(calibrated_workflow(workflows::add_tailor(base, learned), "truth", postprocessing = post), "train|fit")
+  testthat::expect_error(calibrated_workflow(workflows::add_tailor(base, learned), "truth", postprocessing = post),
+    "trained tailor", fixed = TRUE)
   constant <- d; constant$x <- 1
-  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", seed = 24, postprocessing = post), constant), "P requires full design rank")
-  if (requireNamespace("nnet", quietly = TRUE)) {
-    failed_engine <- workflows::update_model(base,
-      parsnip::mlp(hidden_units = 2, epochs = 1, mode = "classification") |>
-        parsnip::set_engine("nnet", trace = FALSE))
-    testthat::expect_error(generics::fit(calibrated_workflow(failed_engine, "truth", seed = 24, postprocessing = post), d),
-      "B engine did not converge")
-  }
+  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", seed = 24, postprocessing = post), constant),
+    "Inductive1 / Holdout1 tailor_logistic (B=88, P=40): P requires full design rank 2", fixed = TRUE)
   # Fault injection at the external probably boundary: finite predictions alone
   # must not hide absent calibration, a method switch, or failed convergence.
   original <- probably::cal_estimate_logistic
@@ -87,13 +91,25 @@ testthat::test_that("only the requested, learned and converged Tailor method is 
       testthat::expect_match(workflows::extract_fit_engine(valid)$postprocessing[[1]]$warnings, "instrumented successful warning")
     } else {
       testthat::expect_error(suppressWarnings(generics::fit(calibrated_workflow(base, "truth", seed = 24, postprocessing = post), d)),
-        "Inductive1 / Holdout1 tailor_logistic")
+        paste0("Inductive1 / Holdout1 tailor_logistic (B=88, P=40): ", switch(fault,
+          none = "P has no learned logistic state", nonconverged = "P logistic fit did not converge",
+          # An empty estimate list already breaks Tailor's own fit, so only the context is ours.
+          missing = "")), fixed = TRUE)
     }
   })
+
+  skip_if_no_packages("nnet")
+  failed_engine <- workflows::update_model(base,
+    parsnip::mlp(hidden_units = 2, epochs = 1, mode = "classification") |>
+      parsnip::set_engine("nnet", trace = FALSE))
+  # B convergence is not checked, as without postprocessing (#136).
+  testthat::expect_no_warning(unconverged <- generics::fit(calibrated_workflow(failed_engine, "truth", seed = 24,
+    postprocessing = post), d))
+  testthat::expect_s3_class(unconverged, "workflow")
 })
 
 testthat::test_that("both VA methods preserve Tailor predictions, options, plans and RNG", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:160), truth = factor(rep(c("a", "b", "b", "a"), 40)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -160,7 +176,7 @@ testthat::test_that("both VA methods preserve Tailor predictions, options, plans
 })
 
 testthat::test_that("P, C and prediction batches respect complete workflow learning boundaries", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:160), row_id = 1:160, truth = factor(rep(c("a", "b", "b", "a"), 40)))
   base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ x, d) |>
     recipes::step_normalize(x)) |> workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -221,20 +237,27 @@ testthat::test_that("P, C and prediction batches respect complete workflow learn
 })
 
 testthat::test_that("postprocessing rejects invalid requests and all local plans before learning", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:80), truth = factor(rep(c("a", "b"), 40)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
   post <- list(method = "tailor_logistic", strategy = "holdout", prop = .25)
-  for (bad in list(list(), c(post, prop = .4), c(post, unknown = 1), post[-1], post[-2],
-                  c(post, list(sigmoid_input = NULL)), c(post, list(v = NULL)), c(post, list(splits = NULL)))) {
-    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = bad), "[Pp]ostprocessing")
+  named_list <- "`postprocessing` must be a named list using only: "
+  for (case in list(list(list(), named_list), list(c(post, prop = .4), named_list), list(c(post, unknown = 1), named_list),
+                    list(post[-1], "`postprocessing$method` must be one of: "),
+                    list(post[-2], "`postprocessing$strategy` must be one of: "),
+                    list(c(post, list(sigmoid_input = NULL)), "`postprocessing$sigmoid_input` requires sigmoid."),
+                    list(c(post, list(v = NULL)), "Postprocessing holdout does not accept v."),
+                    list(c(post, list(splits = NULL)), "Postprocessing splits cannot be combined with prop/v."))) {
+    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = case[[1L]]), case[[2L]], fixed = TRUE)
   }
   for (size in list(NULL, TRUE, NA_real_, Inf, numeric(), c(.1, .2), 0, 1, matrix(.2))) {
     bad <- post; bad["prop"] <- list(size)
-    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = bad), "prop")
+    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = bad),
+      "`postprocessing$prop` must be one finite numeric P proportion strictly between 0 and 1.", fixed = TRUE)
   }
-  testthat::expect_error(calibrated_workflow(base, "truth", tuning = list(), postprocessing = post), "tuning")
+  testthat::expect_error(calibrated_workflow(base, "truth", tuning = list(), postprocessing = post),
+    "`tuning` must be a named list using only", fixed = TRUE)
   # A boundary guard ensures schema/plan rejection precedes any recipe or engine fit.
   original_fit <- getS3method("fit", "workflow", envir = asNamespace("generics"))
   trace("fit.workflow", where = asNamespace("workflows"), tracer = quote({
@@ -246,20 +269,23 @@ testthat::test_that("postprocessing rejects invalid requests and all local plans
     registerS3method("fit", "workflow", original_fit, envir = asNamespace("generics"))
   }, add = TRUE)
   va <- function(data) rsample::make_splits(list(analysis = 1:60, assessment = 61:80), data)
-  check <- function(provider, pattern) {
+  check <- function(provider, message) {
     testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va,
-      postprocessing = list(method = "tailor_logistic", strategy = "holdout", splits = provider)), d), pattern)
+      postprocessing = list(method = "tailor_logistic", strategy = "holdout", splits = provider)), d),
+      paste0("Inductive1 / Holdout1 tailor_logistic B/P plan: ", message), fixed = TRUE)
   }
-  check(function(data) NULL, "B/P plan")
+  check(function(data) NULL, "`splits` must supply an Inductive IID holdout")
   for (mutate in list(function(x) { x$x[1] <- 99; x }, function(x) x[nrow(x):1, ],
                      function(x) { x$x <- as.integer(x$x); x },
                      function(x) { levels(x$truth) <- rev(levels(x$truth)); x })) {
-    check(function(data) rsample::make_splits(list(analysis = 1:40, assessment = 41:60), mutate(data)), "binding")
+    check(function(data) rsample::make_splits(list(analysis = 1:40, assessment = 41:60), mutate(data)), "Split data binding ")
   }
-  for (positions in list(list(analysis = 1:40, assessment = 40:60), list(analysis = 1:40, assessment = 42:60),
-                         list(analysis = 1:59, assessment = 60L), list(analysis = 1:58, assessment = 59:60),
-                         list(analysis = seq(1, 59, 2), assessment = seq(2, 60, 2)))) {
-    check(function(data) rsample::make_splits(positions, data), "B/P plan")
+  partition <- "Inductive1 must partition all rows into nonempty, disjoint training and calibration positions"
+  for (case in list(list(1:40, 40:60, partition), list(1:40, 42:60, partition),
+                    list(1:59, 60L, "P (1 rows) must contain all model classes: a, b."),
+                    list(1:58, 59:60, "P has 2 rows; requires at least 3 (more than design rank 2)."),
+                    list(seq(1L, 59L, 2L), seq(2L, 60L, 2L), "B (30 rows) must contain all model classes: a, b."))) {
+    check(function(data) rsample::make_splits(list(analysis = case[[1L]], assessment = case[[2L]]), data), case[[3L]])
   }
   # A late bad Cross plan also fails before the first source fit.
   provider <- function(data) {
@@ -267,5 +293,6 @@ testthat::test_that("postprocessing rejects invalid requests and all local plans
     rsample::initial_split(data, .7, strata = truth, pool = 0)
   }
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", method = "cross", seed = 42,
-    postprocessing = list(method = "tailor_logistic", strategy = "holdout", splits = provider)), d), "B/P plan")
+    postprocessing = list(method = "tailor_logistic", strategy = "holdout", splits = provider)), d),
+      "Fold1 / Holdout1 tailor_logistic B/P plan: `splits` must supply an Inductive IID holdout", fixed = TRUE)
 })

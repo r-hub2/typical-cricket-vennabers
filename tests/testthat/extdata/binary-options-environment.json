@@ -56,6 +56,7 @@
     "cross-calibration.csv": "62efbe6f65b38b33bef0d2f1be10b14ffac4270436d34f9b32631420685895e8",
     "cross-predictions.csv": "53365c58f1a188a9bde650a70ddd4202c6ff2754ce3bba91c08c02b78efd5d05"
   },
+  "generator": "tools/generate-binary-options-fixtures.py",
   "fixture_sha256": {
     "binary-options-combined.csv": "b0c6b857b85cc8a142368f31dac654598cc74af5305bf2924425fc043760fc61",
     "binary-options-folds.csv": "0ac1db75b0e86e2041c2271974cdf47d1e8fdd5021443d00e02a5df0249cb347"

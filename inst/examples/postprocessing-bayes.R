@@ -5,7 +5,7 @@
 # complete valid candidates feed the next GP. Failed candidates stay in the
 # history with their reasons and spend budget; too few valid initial points stop
 # the fit with a clear error, never a switch to Grid.
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 packages <- c("vennabers", "parsnip", "rlang", "withr", "workflows", "recipes", "rsample", "tune", "dials",
   "yardstick", "tailor", "probably", "nnet")
 cases <- list()

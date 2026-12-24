@@ -3,7 +3,7 @@
 # Venn-Abers papers. These small synthetic examples illustrate roles, not
 # reproductions of paper benchmarks.
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 # Calibration gets ceiling(n * calibration_prop) rows; training gets the
 # preceding n - ceiling(n * calibration_prop). Never sort, shuffle or stratify.

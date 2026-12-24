@@ -20,6 +20,7 @@
   "component_reference": "Same pinned IVAR components and retained defects as regression-reference.md",
   "aggregate_reference": "Separate math.fsum of IVAR points, lower and upper endpoints divided by fold count",
   "scale": "Predeclared unit: 1, 1e-12, 1e120; shifted cases have unit 1 and shift 1e5",
+  "generator": "tools/generate-regression-fixtures.py",
   "fixture_sha256": {
     "cross-regression-aggregate.csv": "fec60e5adedd1b6f41b4ba516d3279bdd14e50b61a7537d1e50bc51772df5db0",
     "cross-regression-calibration.csv": "1b89b4195f6a4665e4b02a1359fc443bcfe9b3b06492e6dbcabd650dcc00f018",

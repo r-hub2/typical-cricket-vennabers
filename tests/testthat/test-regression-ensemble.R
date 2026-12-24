@@ -203,14 +203,15 @@ testthat::test_that("numeric ensembles count complete fits and predictions witho
     }
     ensemble <- state$models[[1]]
     testthat::expect_identical(predict(ensemble, d[FALSE, ])$.pred, numeric())
-    testthat::expect_error(predict(ensemble, d, type = "prob"), "type")
+    testthat::expect_error(predict(ensemble, d, type = "prob"), "`type` must be one of: numeric.", fixed = TRUE)
     for (remove in c(TRUE, FALSE)) {
       missing <- ensemble
       if (remove) missing$models[[2]] <- NULL else missing$models[2] <- list(NULL)
-      testthat::expect_error(predict(missing, d), "incomplete inner ensemble")
+      testthat::expect_error(predict(missing, d), "incomplete inner ensemble", fixed = TRUE)
     }
     audit$broken <- TRUE; audit$predictions <- 0L
-    testthat::expect_error(predict(fit, d), "Fold2.*finite")
+    testthat::expect_error(predict(fit, d),
+      "^(Inductive1|Fold1) base workflow .* / Fold2 .*must be a numeric vector of finite values; row 1 infinite\\.$")
     audit$broken <- FALSE
   }
 })
@@ -231,11 +232,13 @@ testthat::test_that("each numeric pair retains method-specific size and rank rul
   constant <- suppressWarnings(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), flat))
   testthat::expect_equal(suppressWarnings(predict(workflows::extract_fit_engine(constant)$models[[1]], d))$.pred, rep(12, 16), tolerance = 1e-10)
   post$method <- "tailor_linear"
-  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), d), "first tailor_linear B/P plan.*at least 3")
+  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), d),
+    "Inductive1 / first tailor_linear B/P plan: P has 2 rows; requires at least 3", fixed = TRUE)
   va <- function(data) rsample::make_splits(list(analysis = 1:6, assessment = 7:16), data)
   post$splits <- function(data) rsample::manual_rset(lapply(list(1:3, 4:6), function(p)
     rsample::make_splits(list(analysis = setdiff(1:6, p), assessment = p), data)), c("first", "second"))
-  testthat::expect_error(suppressWarnings(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), d)), "first tailor_linear.*full design rank 2")
+  testthat::expect_error(suppressWarnings(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), d)),
+    "Inductive1 / first tailor_linear (B=3, P=3): P requires full design rank 2", fixed = TRUE)
   d$x <- 1:16
   varying <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::linear_reg(engine = "lm"))
@@ -256,32 +259,39 @@ testthat::test_that("numeric ensembles reject invalid local plans before learnin
   registerS3method("fit", "workflow", counted, envir = asNamespace("generics"))
   on.exit(registerS3method("fit", "workflow", fit_method, envir = asNamespace("generics")), add = TRUE)
   for (method in c("tailor_linear", "isotonic_numeric")) {
-    check <- function(provider, pattern = "B/P plan") {
+    unsupported <- "`splits` must supply a simple Cross IID rset with at least two folds"
+    coverage <- "Cross assessment folds must partition every local row exactly once."
+    binding <- "Split data binding "
+    check <- function(provider, message, id = "ensemble") {
       bad <- post; bad$method <- method; bad$splits <- provider
-      testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = bad), d), pattern)
+      testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = bad), d),
+        paste0("Inductive1 / ", id, " ", method, " B/P plan: ", message), fixed = TRUE)
       testthat::expect_identical(fits, 0L)
     }
-    check(function(data) rsample::vfold_cv(data, v = 3, repeats = 2))
-    check(function(data) rsample::bootstraps(data, times = 3))
-    check(function(data) { p <- ensemble_regression_plan(data); p$splits[[3]] <- p$splits[[2]]; p })
-    check(function(data) ensemble_regression_plan(data)[1:2, ])
-    check(function(data) { p <- ensemble_regression_plan(data); p$id[2] <- p$id[1]; p })
+    check(function(data) rsample::vfold_cv(data, v = 3, repeats = 2), unsupported)
+    check(function(data) rsample::bootstraps(data, times = 3), unsupported)
+    check(function(data) { p <- ensemble_regression_plan(data); p$splits[[3]] <- p$splits[[2]]; p }, coverage)
+    check(function(data) { p <- ensemble_regression_plan(data); rsample::manual_rset(p$splits[1:2], p$id[1:2]) }, coverage)
+    check(function(data) { p <- ensemble_regression_plan(data); p$id[2] <- p$id[1]; p }, "Invalid fold ID name 'inner1'")
     for (mutate in list(function(x) { x$x[1] <- 99; x }, function(x) x[nrow(x):1, ],
         function(x) { x$x <- as.integer(x$x); x }, function(x) x[rev(names(x))]))
-      check(function(data) ensemble_regression_plan(mutate(data)), "binding")
-    check(function(data) ensemble_regression_plan(d), "binding")
+      check(function(data) ensemble_regression_plan(mutate(data)), binding)
+    check(function(data) ensemble_regression_plan(d), binding)
     for (indices in list(list(analysis = 12:72, assessment = 1:12),
         list(analysis = c(13:72, 13L), assessment = 1:12), list(analysis = 14:72, assessment = 1:12))) {
       check(function(data) { p <- ensemble_regression_plan(data); p$splits[[3]]$in_id <- indices$analysis
-        p$splits[[3]]$out_id <- indices$assessment; p })
+        p$splits[[3]]$out_id <- indices$assessment; p },
+        "inner3 must partition all rows into nonempty, disjoint training and calibration positions")
     }
     check(function(data) rsample::manual_rset(lapply(list(1L, 2:72), function(p)
-      rsample::make_splits(list(analysis = setdiff(1:72, p), assessment = p), data)), c("tiny", "rest")), "tiny.*at least")
+      rsample::make_splits(list(analysis = setdiff(1:72, p), assessment = p), data)), c("tiny", "rest")),
+      "P has 1 rows; requires at least ", id = "tiny")
     bad <- post; bad$method <- method
     bad$splits <- function(data) if (nrow(data) == 48L) NULL else ensemble_regression_plan(data)
     outer <- rsample::manual_rset(lapply(list(1:16, 17:48, 49:96), function(c)
       rsample::make_splits(list(analysis = setdiff(1:96, c), assessment = c), d)), c("one", "two", "three"))
-    testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", method = "cross", splits = outer, postprocessing = bad), d), "three.*B/P plan")
+    testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", method = "cross", splits = outer, postprocessing = bad), d),
+      "^three / ensemble (tailor_linear|isotonic_numeric) B/P plan: `splits` must supply a simple Cross IID rset")
     testthat::expect_identical(fits, 0L)
   }
   original <- probably::cal_estimate_linear
@@ -305,7 +315,10 @@ testthat::test_that("numeric ensembles reject invalid local plans before learnin
       testthat::expect_warning(valid <- generics::fit(spec, d), "inner2 tailor_linear.*successful warning")
       testthat::expect_match(workflows::extract_fit_engine(valid)$postprocessing[[1]]$inner_folds[[2]]$warnings, "successful warning")
     } else {
-      testthat::expect_error(suppressWarnings(generics::fit(spec, d)), "Inductive1 / inner2 tailor_linear.*P")
+      testthat::expect_error(suppressWarnings(generics::fit(spec, d)), paste0(
+        "Inductive1 / inner2 tailor_linear (B=48, P=24): ", switch(fault, none = "P has no learned linear state",
+          # An empty estimate list already breaks Tailor's own fit, so only the context is ours.
+          missing = "", "P linear fit did not converge")), fixed = TRUE)
       testthat::expect_identical(calls, 2L)
     }
   })
@@ -316,7 +329,8 @@ testthat::test_that("numeric ensembles reject invalid local plans before learnin
     original_iso(...)
   }, .package = "stats")
   post$method <- "isotonic_numeric"
-  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), d), "Inductive1 / inner2 isotonic_numeric.*instrumented isotonic failure")
+  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), d),
+    "^Inductive1 / inner2 isotonic_numeric .*: instrumented isotonic failure$")
   testthat::expect_identical(calls, 2L)
 })
 

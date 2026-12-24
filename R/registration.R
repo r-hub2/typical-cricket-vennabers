@@ -29,16 +29,31 @@
 
 .postprocessing_packages <- function(post) .require_optional(.postprocessing_versions(post), "Postprocessing")
 
+# Remembers the fits this namespace registered, so repeated calls return early.
 .registration <- new.env(parent = emptyenv())
 
+# Parsnip's registry outlives this namespace: a reload or an update in the same
+# session finds the model registered by an earlier load, whose fit functions
+# name this package.
+.owns_model <- function(model) {
+  any(vapply(parsnip::get_fit(model)$value,
+             function(fit) isTRUE(unname(fit$func["pkg"]) == "vennabers"), logical(1)))
+}
+
 # All package models share the data.frame fit interface, untouched predictors
-# and the exported prediction entry points.
+# and the exported prediction entry points. Parsnip accepts an identical
+# registration again, so an owned model is completed rather than recreated. A
+# release that changes a registered value would be refused by parsnip on an
+# update in the same session.
 .register_model <- function(model, engines, fun) {
   if (model %in% parsnip::get_from_env("models")) {
     if (identical(.registration[[model]], parsnip::get_fit(model))) return(invisible(NULL))
-    stop("A foreign parsnip registration already owns model '", model, "'; it will not be overwritten.", call. = FALSE)
+    if (!.owns_model(model)) {
+      stop("A foreign parsnip registration already owns model '", model, "'; it will not be overwritten.", call. = FALSE)
+    }
+  } else {
+    parsnip::set_new_model(model)
   }
-  parsnip::set_new_model(model)
   for (mode in c("classification", "regression")) parsnip::set_model_mode(model, mode)
   for (mode in c("classification", "regression")) for (engine in engines) {
     parsnip::set_model_engine(model, mode, engine)
@@ -94,7 +109,24 @@ update.vennabers_adapter <- function(object, ..., fresh = FALSE) {
   object
 }
 
+.on_parsnip_load <- function(...) .register_vennabers()
+
+# Hooks survive an unload. A hook defined in any vennabers namespace, also one of
+# an earlier load or release, is replaced, so the current load keeps exactly one.
+.is_own_hook <- function(hook) {
+  is.function(hook) && !is.primitive(hook) &&
+    identical(environmentName(topenv(environment(hook))), "vennabers")
+}
+
+.set_parsnip_hook <- function(hook) {
+  event <- packageEvent("parsnip", "onLoad")
+  setHook(event, c(Filter(Negate(.is_own_hook), getHook(event)), hook), "replace")
+}
+
 .onLoad <- function(libname, pkgname) {
-  setHook(packageEvent("parsnip", "onLoad"), function(...) .register_vennabers())
+  .set_parsnip_hook(.on_parsnip_load)
   if ("parsnip" %in% loadedNamespaces()) .register_vennabers()
 }
+
+# Without a new hook, setting the hook only removes this package's own.
+.onUnload <- function(libpath) .set_parsnip_hook(NULL)

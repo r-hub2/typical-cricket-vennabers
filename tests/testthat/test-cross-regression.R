@@ -1,6 +1,6 @@
 testthat::test_that("cross-regression", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 close_regression <- function(actual, expected, scale = 1) {
   stopifnot(identical(dim(actual), dim(expected)),
@@ -82,54 +82,66 @@ unequal_details <- predict(unequal, cbind(eight = 0, five = 0), type = "details"
 close_regression(as.matrix(unequal_details$folds$five), matrix(c(29 / 7, -1, 8), 1))
 close_regression(as.matrix(unequal_details$folds$eight), matrix(c(362 / 99, 22 / 9, 14 / 3), 1))
 close_regression(as.matrix(unequal_details$prediction), matrix(c(5405 / 1386, 13 / 18, 19 / 3), 1))
-expect_error(cross_venn_abers_regression(truth, prediction, fold, m = 2), "constant")
-expect_error(cross_venn_abers_regression(1:7, 1:7, rep(c("valid", "too small"), c(5, 2))), "too small")
-expect_error(cross_venn_abers_regression(truth, prediction, fold, epsilon = .4), "constant")
-expect_error(cross_venn_abers_regression(1:9, 1:9, rep(c("five", "four"), c(5, 4)), epsilon = .9), "four")
-expect_error(cross_venn_abers_regression(truth, prediction, fold, m = 1, epsilon = .5), "only one")
-expect_error(cross_venn_abers_regression(truth, prediction, fold, m = 1, epsilon = NULL), "only one")
+expect_error(cross_venn_abers_regression(truth, prediction, fold, m = 2),
+  "Fold 'constant': `m` must be a whole number with 1 <= m <= floor((k - 1) / 2)")
+expect_error(cross_venn_abers_regression(1:9, 1:9, rep(c(1, 1e17, 1e17 + 16), each = 3)),
+             "share the text label '1e+17'")
+expect_error(cross_venn_abers_regression(1:7, 1:7, rep(c("valid", "too small"), c(5, 2))),
+  "Fold 'too small': `m` must be a whole number with 1 <= m <= floor((k - 1) / 2)")
+expect_error(cross_venn_abers_regression(truth, prediction, fold, epsilon = .4),
+  "Fold 'constant': `m` must be a whole number with 1 <= m <= floor((k - 1) / 2)")
+expect_error(cross_venn_abers_regression(1:9, 1:9, rep(c("five", "four"), c(5, 4)), epsilon = .9),
+  "Fold 'four': `m` must be a whole number with 1 <= m <= floor((k - 1) / 2)")
+expect_error(cross_venn_abers_regression(truth, prediction, fold, m = 1, epsilon = .5), "Supply only one of `m` and `epsilon`.")
+expect_error(cross_venn_abers_regression(truth, prediction, fold, m = 1, epsilon = NULL), "Supply only one of `m` and `epsilon`.")
 for (bad in list(NULL, TRUE, "1", NA_real_, NaN, Inf, -Inf, 1i, factor(1),
                  list(1), matrix(1), structure(1, class = "Date"), numeric(), c(1, 2), 0, -1, 1.5, 3)) {
-  expect_error(cross_venn_abers_regression(truth, prediction, fold, m = bad), "m")
+  expect_error(cross_venn_abers_regression(truth, prediction, fold, m = bad), "`m` must be")
 }
 for (bad in list(NULL, TRUE, "0.5", NA_real_, NaN, Inf, -Inf, .5i,
                  factor(.5), list(.5), matrix(.5), numeric(), c(.4, .5), 0, -1, 1, 1.1)) {
-  expect_error(cross_venn_abers_regression(truth, prediction, fold, epsilon = bad), "epsilon")
+  expect_error(cross_venn_abers_regression(truth, prediction, fold, epsilon = bad),
+    "`epsilon` must be one number strictly between 0 and 1.")
 }
 for (bad in list(NULL, TRUE, "1", factor(1:8), list(1:8), matrix(1:8),
                  data.frame(x = 1:8), 1i, structure(1:8, class = "Date"),
                  c(NA, 1:7), c(NaN, 1:7), c(Inf, 1:7), c(-Inf, 1:7))) {
-  expect_error(cross_venn_abers_regression(bad, prediction, fold), "truth")
-  expect_error(cross_venn_abers_regression(truth, bad, fold), "prediction")
+  expect_error(cross_venn_abers_regression(bad, prediction, fold), "`truth` must be a numeric vector of finite values.")
+  expect_error(cross_venn_abers_regression(truth, bad, fold), "`prediction` must be a numeric vector of finite values.")
 }
-expect_error(cross_venn_abers_regression(numeric(), numeric(), character()), "nonzero")
-expect_error(cross_venn_abers_regression(truth, prediction[-1], fold), "same")
+expect_error(cross_venn_abers_regression(numeric(), numeric(), character()),
+  "`truth` and `prediction` must have the same nonzero length.")
+expect_error(cross_venn_abers_regression(truth, prediction[-1], fold),
+  "`truth` and `prediction` must have the same nonzero length.")
 for (bad in list(NULL, character(), rep("A", 8), fold[-1], c(fold, "A"),
                  c("", fold[-1]), c(NA, fold[-1]), factor(fold), as.list(fold),
                  matrix(fold), rep(TRUE, 8), c(0, 1:7), c(-1, 1:7), c(.5, 1:7),
                  c(Inf, 1:7), c(-Inf, 1:7), c(NaN, 1:7), c(NA, 1:7), rep(1i, 8))) {
-  expect_error(cross_venn_abers_regression(truth, prediction, bad), "fold")
+  expect_error(cross_venn_abers_regression(truth, prediction, bad), "`fold`")
 }
 for (bad in list(NULL, 1:2, data.frame(newdata), list(newdata), matrix(TRUE, 3, 2),
                  matrix("1", 3, 2), matrix(1i, 3, 2), newdata + NA_real_,
                  newdata + NaN, newdata * Inf, newdata * -Inf)) {
-  expect_error(predict(fit, bad), "newdata")
+  expect_error(predict(fit, bad), "`newdata` must be a numeric matrix of finite values.")
 }
 for (columns in list(NULL, c("tied", "tied"), c("tied", "other"),
                      c("tied", ""), c("tied", NA_character_))) {
   bad <- newdata
   colnames(bad) <- columns
-  expect_error(predict(fit, bad), "column names")
+  expect_error(predict(fit, bad), "`newdata` column names must be non-empty, unique, and match the fitted fold IDs.")
 }
-expect_error(predict(fit, newdata[, 1, drop = FALSE]), "column names")
-expect_error(predict(fit, cbind(newdata, extra = 0)), "column names")
+expect_error(predict(fit, newdata[, 1, drop = FALSE]),
+  "`newdata` column names must be non-empty, unique, and match the fitted fold IDs.")
+expect_error(predict(fit, cbind(newdata, extra = 0)),
+  "`newdata` column names must be non-empty, unique, and match the fitted fold IDs.")
 for (bad in list(NULL, NA_character_, "class", "raw", "det", c("response", "details"), TRUE)) {
-  expect_error(predict(fit, newdata, type = bad), "type")
+  expect_error(predict(fit, newdata, type = bad), "`type` must be one of: response, details.")
 }
-expect_error(cross_venn_abers_regression(truth, prediction, fold, precision = 2), "unsupported")
-expect_error(predict(fit, newdata, loss = "brier"), "unsupported")
-expect_error(predict(fit, newdata, m = 2), "unsupported")
-expect_error(predict(fit, newdata, "details"), "unsupported")
+expect_error(cross_venn_abers_regression(truth, prediction, fold, precision = 2),
+  "`...` must be empty; unsupported fit argument.")
+expect_error(predict(fit, newdata, loss = "brier"), "`...` must be empty; unsupported prediction argument.")
+expect_error(predict(fit, newdata, m = 2), "`...` must be empty; unsupported prediction argument.")
+expect_error(predict(fit, newdata, "details"), "`...` must be empty; unsupported prediction argument.")
 
 # IDs are literal; all row association is positional, even with conflicting names.
 for (ids in list(c(20, 3), c("fold / B", "fold:A"), c(" A", "a"))) {
@@ -232,14 +244,11 @@ assert_conditions(identical(fold_mean(c(4.94065645841247e-324, 4.94065645841247e
 local({
   input <- tempfile(fileext = ".rds")
   output <- tempfile(fileext = ".rds")
-  script <- tempfile(fileext = ".R")
-  on.exit(unlink(c(input, output, script)))
+  on.exit(unlink(c(input, output)))
   saveRDS(list(fit = fit, newdata = newdata), input)
-  writeLines(c(paste0(".libPaths(", deparse(.libPaths()[1L]), ")"),
-               "library(vennabers)", "args <- commandArgs(TRUE)",
-               "x <- readRDS(args[1L])", "saveRDS(predict(x$fit, x$newdata, type = 'details'), args[2L])"), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script), shQuote(input), shQuote(output)))
-  stopifnot(status == 0, identical(readRDS(output), details))
+  run_vennabers_process(c("args <- commandArgs(TRUE)", "x <- readRDS(args[1L])",
+    "saveRDS(predict(x$fit, x$newdata, type = 'details'), args[2L])"), args = c(input, output), libraries = .Library)
+  stopifnot(identical(readRDS(output), details))
 })
 
   testthat::expect_true(TRUE)

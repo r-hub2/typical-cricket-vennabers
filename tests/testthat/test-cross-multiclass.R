@@ -1,6 +1,6 @@
 testthat::test_that("cross-multiclass", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 close <- function(x, y) stopifnot(identical(dim(x), dim(y)), all(abs(x - y) <= 1e-10))
 expect_error <- function(expr, text) {
@@ -205,35 +205,43 @@ for (method in c("ovo", "ovr")) {
   for (bad in list(NULL, character(), rep("B", 4), c("B", "B", "A"),
                    c("B", "B", "A", NA), c("B", "B", "A", ""),
                    c(1, 1, 2, Inf), c(1, 1, 2, 0), factor(fold))) {
-    expect_error(cross_venn_abers(truth, p, bad, method = method), "fold")
+    expect_error(cross_venn_abers(truth, p, bad, method = method), "`fold`")
   }
+  expect_error(cross_venn_abers(truth, p, c(1, 1, 1e17, 1e17 + 16), method = method),
+               "share the text label '1e+17'")
   for (bad in list(NULL, p, unname(x), x[1], c(x, C = x[1]),
                    setNames(x, c("A", "A")), setNames(x, c("A", NA)),
-                   setNames(x, c("A", "")), list(A = p, B = p[1, , drop = FALSE]),
-                   list(A = as.data.frame(p), B = p))) {
-    expect_error(predict(fit, bad), "newdata")
+                   setNames(x, c("A", "")))) {
+    expect_error(predict(fit, bad), "`newdata` must be a list named uniquely by the fitted fold IDs.")
   }
+  expect_error(predict(fit, list(A = p, B = p[1, , drop = FALSE])), "`newdata` fold matrices must have the same number of rows.")
+  expect_error(predict(fit, list(A = as.data.frame(p), B = p)), "`newdata fold A` must be a numeric matrix")
   for (bad in list(unname(p), p[, -1], cbind(p, extra = 0),
                    `colnames<-`(p, c("a", "a", "rest")),
                    `colnames<-`(p, c("z", "", "rest")),
                    `colnames<-`(p, c("z", NA, "rest")), p * 1.001)) {
-    expect_error(cross_venn_abers(truth, bad, fold, method = method), "probability")
-    expect_error(predict(fit, list(A = bad, B = p)), "newdata")
+    expect_error(cross_venn_abers(truth, bad, fold, method = method), "`probability`")
+    expect_error(predict(fit, list(A = bad, B = p)), "`newdata fold A`")
   }
   for (value in c(NA, NaN, Inf, -Inf, -.1, 1.1)) {
     bad <- p
     bad[1, 1] <- value
-    expect_error(cross_venn_abers(truth, bad, fold, method = method), "probability")
-    expect_error(predict(fit, list(A = bad, B = p)), "newdata")
+    expect_error(cross_venn_abers(truth, bad, fold, method = method),
+      "`probability` must be a numeric matrix of finite values between 0 and 1.")
+    expect_error(predict(fit, list(A = bad, B = p)),
+      "`newdata fold A` must be a numeric matrix of finite values between 0 and 1.")
   }
   for (bad in list(TRUE, NA_real_, Inf, .5, "2", c(1, 2))) {
-    expect_error(cross_venn_abers(truth, p, fold, precision = bad, method = method), "precision")
+    expect_error(cross_venn_abers(truth, p, fold, precision = bad, method = method),
+      "`precision` must be NULL or one finite numeric whole number.")
   }
-  expect_error(cross_venn_abers(truth[0], p[0, ], fold[0], method = method), "truth")
-  expect_error(cross_venn_abers(truth[-4], p[-4, ], fold[-4], method = method), "Every class")
-  expect_error(predict(fit, x, loss = "LOG"), "loss")
-  expect_error(predict(fit, x, type = "interval"), "type")
-  expect_error(predict(fit, x, precision = 2), "...")
+  expect_error(cross_venn_abers(truth[0], p[0, ], fold[0], method = method),
+    "`truth` must be a non-empty factor without missing values and with at least two non-empty")
+  expect_error(cross_venn_abers(truth[-4], p[-4, ], fold[-4], method = method),
+    "Every class in `truth` must be observed in the calibration set")
+  expect_error(predict(fit, x, loss = "LOG"), "`loss` must be one of: log, brier.")
+  expect_error(predict(fit, x, type = "interval"), "`type` must be one of: response, class, details.")
+  expect_error(predict(fit, x, precision = 2), "`...` must be empty; unsupported prediction argument.")
   # Normalization within input tolerance is applied separately to every fold.
   close(predict(cross_venn_abers(truth, p * (1 - 5e-9), fold, method = method),
                 lapply(x, function(p) p * (1 + 5e-9))), predict(fit, x))
@@ -242,13 +250,11 @@ for (method in c("ovo", "ovr")) {
   printed <- withVisible(print(fit))
   stopifnot(identical(printed$value, fit), !printed$visible)
 }
-expect_error(cross_venn_abers(truth, p, fold, method = "OVO"), "method")
-expect_error(cross_venn_abers(c(0, 1), c(.1, .9), c(1, 2), method = "ovo"), "method")
+expect_error(cross_venn_abers(truth, p, fold, method = "OVO"), "`method` must be one of: ovo, ovr.")
+expect_error(cross_venn_abers(c(0, 1), c(.1, .9), c(1, 2), method = "ovo"), "`method` requires factor truth and a class matrix.")
 stopifnot(identical(cross_venn_abers(truth, p, fold), cross_venn_abers(truth, p, fold, method = "ovo")))
 empty_fold <- c("only z", "others", "others", "others")
-for (context in c("a, rest", "only z")) {
-  expect_error(cross_venn_abers(truth, p, empty_fold), context)
-}
+expect_error(cross_venn_abers(truth, p, empty_fold), "Empty calibration for pair [a, rest] in fold [only z].")
 # OvR permits entire singleton/single-class folds even when OvO cannot.
 fit <- cross_venn_abers(truth, p, empty_fold, method = "ovr")
 stopifnot(all(is.finite(predict(fit, setNames(x, c("others", "only z"))))))

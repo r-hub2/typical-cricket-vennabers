@@ -1,6 +1,14 @@
+# The coordinates of every panel: a grid restores the caller's own, so each
+# panel records them through the `panel.first` that `draw` passes on.
+panel_coordinates <- function(draw) {
+  coordinates <- list()
+  draw(as.call(list(function() coordinates[[length(coordinates) + 1L]] <<- graphics::par("usr"))))
+  coordinates
+}
+
 testthat::test_that("fit diagnoses draw binary and Cross calibration maps", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 error <- function(expr, pattern) {
   result <- tryCatch({force(expr); NULL}, error = identity)
   stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
@@ -31,9 +39,11 @@ assert_conditions(!drawn$visible, is.data.frame(table),
 assert_conditions(identical(graphics::par("usr")[3:4], c(0, 1)))
 gap <- max(table$upper[-1L] - table$lower[-nrow(table)])
 for (which in list("width", c("map", "width"), c("width", "map"))) {
+  coordinates <- panel_coordinates(function(record) plot(fit, which = which, panel.first = record))
   assert_conditions(identical(plot(fit, which = which), table),
                     identical(graphics::par("mfrow"), layout),
-                    isTRUE(all.equal(graphics::par("usr")[3:4], c(0, 1.05 * gap))))
+                    length(coordinates) == length(which),
+                    isTRUE(all.equal(coordinates[[length(which)]][3:4], c(0, 1.05 * gap))))
 }
 brier <- plot(fit, "map", loss = "brier")
 assert_conditions(identical(brier[values], predict(fit, brier$score, loss = "brier")))
@@ -67,7 +77,7 @@ for (loss in c("log", "brier")) {
 }
 
 # A failing draw restores the grid as well.
-error(plot(fit, c("map", "width"), ylim = "bad"), "ylim")
+error(plot(fit, c("map", "width"), ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
 # Choices are validated like other options.
@@ -81,7 +91,7 @@ for (bad in list("hinge", c("log", "brier"), NA_character_, 1)) {
 }
 
 # Fits without a stored calibration map stop clearly.
-stored <- "`x` has no stored calibration map (`knots`, `lower`, `upper`); refit it with vennabers 1.0.0."
+stored <- "`x` has no stored calibration map (`knots`, `lower`, `upper`); refit it with vennabers 1.0.0 or later."
 for (field in c("knots", "lower", "upper")) {
   old <- fit
   old[[field]] <- NULL
@@ -99,7 +109,7 @@ testthat::expect_true(TRUE)
 
 testthat::test_that("fit diagnoses draw one panel per multiclass subproblem", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 error <- function(expr, pattern) {
   result <- tryCatch({force(expr); NULL}, error = identity)
   stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
@@ -192,13 +202,16 @@ assert_conditions(identical(unique(maps[c("class_1", "class_2")]), data.frame(cl
 
 # Graphical options reach every panel, and failures restore the grid.
 fit <- venn_abers(truth, probability, method = "ovr")
-plot(fit, xlim = c(.2, .8), main = "Own title")
-assert_conditions(identical(graphics::par("usr")[1:2], c(.2, .8)))
-error(plot(fit, ylim = "bad"), "ylim")
+coordinates <- panel_coordinates(function(record) {
+  plot(fit, xlim = c(.2, .8), main = "Own title", panel.first = record)
+})
+assert_conditions(length(coordinates) == 3L,
+                  all(vapply(coordinates, function(usr) identical(usr[1:2], c(.2, .8)), TRUE)))
+error(plot(fit, ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
 # Fits without stored subproblem maps stop clearly.
-stored <- "`x` has no stored calibration map (`knots`, `lower`, `upper`); refit it with vennabers 1.0.0."
+stored <- "`x` has no stored calibration map (`knots`, `lower`, `upper`); refit it with vennabers 1.0.0 or later."
 old <- fit
 old$calibrators[[2L]]$knots <- NULL
 error(plot(old), stored)
@@ -214,7 +227,7 @@ testthat::expect_true(TRUE)
 
 testthat::test_that("fit diagnoses draw regression maps over the knot range", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 error <- function(expr, pattern) {
   result <- tryCatch({force(expr); NULL}, error = identity)
   stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
@@ -244,9 +257,11 @@ assert_conditions(!drawn$visible, is.data.frame(table),
 # grid. The width panel, drawn last, reaches 5 % above the widest gap.
 gap <- max(table$upper[-1L] - table$lower[-nrow(table)])
 for (which in list("width", c("map", "width"), c("width", "map"))) {
+  coordinates <- panel_coordinates(function(record) plot(fit, which = which, panel.first = record))
   assert_conditions(identical(plot(fit, which = which), table),
                     identical(graphics::par("mfrow"), layout),
-                    isTRUE(all.equal(graphics::par("usr")[3:4], c(0, 1.05 * gap))))
+                    length(coordinates) == length(which),
+                    isTRUE(all.equal(coordinates[[length(which)]][3:4], c(0, 1.05 * gap))))
 }
 
 # A given `xlim` replaces the range: its ends bound the table, which keeps
@@ -295,8 +310,8 @@ for (bad in list("log", "brier", NULL)) {
 }
 
 # A failing draw restores the grid as well, and `which` is validated.
-error(plot(fit, c("map", "width"), ylim = "bad"), "ylim")
-error(plot(cross, c("map", "width"), ylim = "bad"), "ylim")
+error(plot(fit, c("map", "width"), ylim = "bad"), "'ylim'")
+error(plot(cross, c("map", "width"), ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 for (bad in list(character(), c("map", "map"), "fit", NA_character_)) {
   error(plot(fit, which = bad), "`which` must be one or more distinct values of: map, width.")
@@ -304,7 +319,7 @@ for (bad in list(character(), c("map", "map"), "fit", NA_character_)) {
 }
 
 # Fits without a stored calibration map stop clearly.
-stored <- "`x` has no stored calibration map (`knots`, `lower`, `upper`); refit it with vennabers 1.0.0."
+stored <- "`x` has no stored calibration map (`knots`, `lower`, `upper`); refit it with vennabers 1.0.0 or later."
 for (field in c("knots", "lower", "upper")) {
   old <- fit
   old[[field]] <- NULL
@@ -316,6 +331,144 @@ for (field in c("knots", "lower", "upper")) {
 old_cross <- cross
 old_cross$calibrators <- NULL
 error(plot(old_cross), stored)
+
+testthat::expect_true(TRUE)
+})
+
+testthat::test_that("fit diagnoses draw the values of predict() at knots and between them", {
+library(vennabers)
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
+path <- tempfile(fileext = ".pdf")
+grDevices::pdf(path)
+on.exit({ grDevices::dev.off(); unlink(path) })
+
+# The curves one diagram draws, by fold: a fold draws in the color its legend
+# entry names, a single fit in black without fold entries. The map draws its
+# lower and upper bounds solid, in that order, and its point values dashed;
+# the width diagram draws one curve.
+draw_lines <- graphics::lines
+draw_legend <- graphics::legend
+drawn_curves <- function(fit, which, point, ...) {
+  drawn <- list()
+  entries <- list()
+  testthat::local_mocked_bindings(
+    lines = function(x, ...) {
+      drawn[[length(drawn) + 1L]] <<- c(list(path = x), list(...))
+      draw_lines(x, ...)
+    },
+    legend = function(...) {
+      entries <<- list(...)
+      draw_legend(...)
+    },
+    .package = "graphics")
+  plot(fit, which, ...)
+  labels <- if (length(entries)) entries[[2L]] else character()
+  folds <- grepl("^Fold ", labels)
+  colors <- stats::setNames(sub("^Fold ", "", labels[folds]), entries$col[folds])
+  fold <- vapply(drawn, function(line) if (length(colors)) colors[[line$col]] else "", "")
+  lapply(split(drawn, factor(fold, unique(fold))), function(lines) {
+    curves <- if (which == "width") "width" else {
+      dashed <- vapply(lines, function(line) line$lty == 2, TRUE)
+      curves <- character(length(lines))
+      curves[!dashed] <- c("lower", "upper")
+      curves[dashed] <- point
+      curves
+    }
+    stats::setNames(lapply(lines, `[[`, "path"), curves)
+  })
+}
+
+# The midpoints of the open gaps between sorted positions.
+midpoints <- function(positions) positions[-length(positions)] / 2 + positions[-1L] / 2
+
+# A drawn path read as a step function over its positions: at a position the
+# one vertex there that no gap segment touches, inside each open gap the
+# value of the one segment that crosses its midpoint, which must be flat. A
+# value it does not draw so reads as NA.
+read_path <- function(path, positions) {
+  x <- path$x
+  y <- path$y
+  n <- length(x)
+  gap <- x[-1L] != x[-n]
+  touched <- c(FALSE, gap) | c(gap, FALSE)
+  at <- vapply(positions, function(position) {
+    vertex <- which(x == position & !touched)
+    if (length(vertex) == 1L) y[vertex] else NA_real_
+  }, 0)
+  middles <- midpoints(positions)
+  inside <- vapply(middles, function(middle) {
+    segment <- which(gap & pmin(x[-n], x[-1L]) < middle & pmax(x[-n], x[-1L]) > middle)
+    if (length(segment) == 1L && y[segment] == y[segment + 1L]) y[segment] else NA_real_
+  }, 0)
+  list(covered = all(x %in% positions), at = at, middles = middles, inside = inside)
+}
+
+# Both diagrams of `fit` draw for each of its calibrators, named by fold (""
+# for a single fit), exactly the lower, upper, point and width values
+# predict() returns on it with `loss`: at its knots within the range ends of
+# the diagram, at those ends, and at the midpoint of every open gap between
+# them. `ends` are the range ends the diagram must span; `...` goes to plot().
+expect_predicted <- function(fit, calibrators, point, ends, loss = NULL, ...) {
+  predicted <- function(calibrator, score) {
+    predicted <- if (is.null(loss)) predict(calibrator, score) else predict(calibrator, score, loss = loss)
+    predicted$width <- predicted$upper - predicted$lower
+    predicted
+  }
+  options <- c(list(...), if (!is.null(loss)) list(loss = loss))
+  maps <- do.call(drawn_curves, c(list(fit, "map", point), options))
+  widths <- do.call(drawn_curves, c(list(fit, "width", point), options))
+  assert_conditions(identical(names(maps), names(calibrators)), identical(names(widths), names(calibrators)))
+  for (k in seq_along(calibrators)) {
+    calibrator <- calibrators[[k]]
+    curves <- c(maps[[k]], widths[[k]])
+    assert_conditions(setequal(names(curves), c("lower", "upper", point, "width")), length(curves) == 4L)
+    knots <- calibrator$knots[calibrator$knots >= ends[1L] & calibrator$knots <= ends[2L]]
+    positions <- sort(unique(c(ends, knots)))
+    for (curve in names(curves)) {
+      drawn <- read_path(curves[[curve]], positions)
+      assert_conditions(drawn$covered,
+                        identical(drawn$at, predicted(calibrator, positions)[[curve]]),
+                        identical(drawn$inside, predicted(calibrator, drawn$middles)[[curve]]))
+    }
+  }
+}
+
+# At a knot the lower bound is that of the gap on its right and the upper
+# bound that of the gap on its left: each calibrator has a knot whose lower
+# bound differs from the gap on its left and one whose upper bound differs
+# from the gap on its right, so the drawn knots tell the conventions apart.
+distinct_conventions <- function(calibrator) {
+  knots <- calibrator$knots
+  at <- predict(calibrator, knots)
+  gaps <- predict(calibrator, midpoints(knots))
+  any(at$lower[-1L] != gaps$lower) && any(at$upper[-length(knots)] != gaps$upper)
+}
+
+# Binary maps span [0, 1], their point values follow the loss.
+truth <- c(0, 1, 0, 1, 1, 0, 1, 1)
+probability <- c(.1, .2, .3, .4, .4, .6, .7, .9)
+fit <- venn_abers(truth, probability)
+cross <- cross_venn_abers(truth, probability, fold = c(2, 1, 2, 1, 2, 1, 2, 1))
+assert_conditions(distinct_conventions(fit), all(vapply(cross$calibrators, distinct_conventions, TRUE)))
+for (loss in c("log", "brier")) {
+  expect_predicted(fit, stats::setNames(list(fit), ""), "probability", c(0, 1), loss)
+  expect_predicted(cross, cross$calibrators, "probability", c(0, 1), loss)
+}
+
+# Regression maps span the knot range of all folds widened by 5 % on each
+# side, or a given `xlim`; each Cross fold keeps its own `a` and `b`, and the
+# stored fold order is not alphabetical.
+truth <- c(-4, 1, 0, 3, 2, 6, 5, 9, 7, 12)
+prediction <- c(-2, 0, 0, 1, 2, 3, 3, 5, 6, 8)
+fit <- venn_abers_regression(truth, prediction)
+cross <- cross_venn_abers_regression(truth, prediction, fold = c(2, 1, 2, 1, 2, 1, 2, 1, 2, 1))
+assert_conditions(distinct_conventions(fit), all(vapply(cross$calibrators, distinct_conventions, TRUE)),
+                  identical(cross$folds, c("2", "1")), is.unsorted(cross$folds),
+                  !identical(cross$calibrators[[1L]][c("a", "b")], cross$calibrators[[2L]][c("a", "b")]))
+for (fitted in list(list(fit, stats::setNames(list(fit), "")), list(cross, cross$calibrators))) {
+  expect_predicted(fitted[[1L]], fitted[[2L]], "prediction", c(-2.5, 8.5))
+  expect_predicted(fitted[[1L]], fitted[[2L]], "prediction", c(.5, 4), xlim = c(.5, 4))
+}
 
 testthat::expect_true(TRUE)
 })

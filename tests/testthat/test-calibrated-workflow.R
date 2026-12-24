@@ -1,11 +1,9 @@
-testthat::test_that("calibrated-workflow", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
-source("helper-helpers.R")
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
+source("helper-helpers.R", local = TRUE)
 
-integration_packages <- c("parsnip", "workflows", "hardhat", "rsample",
-                          "recipes", "rlang", "tibble", "withr", "generics")
-if (all(vapply(integration_packages, requireNamespace, logical(1), quietly = TRUE))) local({
+testthat::test_that("a calibrated GLM workflow matches its manual split, fit and calibrator", {
+  skip_if_no_integration()
   data <- data.frame(x = sin(seq_len(100)),
                      truth = factor(rep(c("yes", "no", "no", "yes"), 25)))
   base <- workflows::workflow() |>
@@ -28,9 +26,12 @@ if (all(vapply(integration_packages, requireNamespace, logical(1), quietly = TRU
       expected$lower)) <= 1e-10, max(abs(actual$details$upper - expected$upper)) <= 1e-10, identical(actual$prediction,
       predict(fitted, data, type = "prob")), identical(state$folds$Inductive1$analysis, train), identical(state$folds$Inductive1$assessment,
       held))
+
+  testthat::expect_true(TRUE)
 })
 
-if (all(vapply(integration_packages, requireNamespace, logical(1), quietly = TRUE))) {
+testthat::test_that("calibrated-workflow", {
+  skip_if_no_integration()
   expect_error <- function(expr, text) {
     error <- tryCatch({ force(expr); NULL }, error = identity)
     if (!inherits(error, "error") || !grepl(text, conditionMessage(error), fixed = TRUE)) {
@@ -41,11 +42,11 @@ if (all(vapply(integration_packages, requireNamespace, logical(1), quietly = TRU
   # accepts a one-class training subset, and exposes its actual training input.
   counts <- new.env()
   counts$fit <- counts$predict <- 0L
-  reference_fit <- function(x, y, output = "reverse") {
+  binary_reference_fit <- function(x, y, output = "reverse") {
     counts$fit <- counts$fit + 1L
     structure(list(x = x, y = y, levels = levels(y), output = output), class = "va_reference")
   }
-  reference_prob <- function(object, new_data) {
+  binary_reference_prob <- function(object, new_data) {
     counts$predict <- counts$predict + 1L
     stopifnot(nrow(new_data) > 0L)
     p <- if ("p" %in% names(new_data)) new_data$p else rep(.5, nrow(new_data))
@@ -53,13 +54,13 @@ if (all(vapply(integration_packages, requireNamespace, logical(1), quietly = TRU
     if (object$output == "missing") return(result[1L])
     if (object$output == "duplicate") names(result)[2L] <- names(result)[1L]
     if (object$output == "unknown") names(result)[1L] <- ".pred_unknown"
-    if (object$output == "nonfinite") result[[1L]][1L] <- NA_real_
+    if (object$output == "nonfinite") result[[1L]][1L] <- Inf
     if (object$output == "nonnumeric") result[[1L]] <- as.character(result[[1L]])
     if (object$output == "range") result[[1L]][1L] <- 2
     if (object$output == "sum") result[[1L]] <- result[[2L]] <- rep(.2, nrow(new_data))
     result[2:1]
   }
-  register_reference_engine("va_reference", "classification", "reference_fit", "reference_prob", "prob")
+  register_reference_engine("va_reference", "classification", binary_reference_fit, binary_reference_prob, "prob")
   reference <- parsnip::new_model_spec("va_reference", args = list(), eng_args = NULL,
                                       mode = "classification", method = NULL, engine = "reference")
   data <- data.frame(p = seq(.013, .987, length.out = 40),
@@ -132,80 +133,104 @@ if (all(vapply(integration_packages, requireNamespace, logical(1), quietly = TRU
   }
   new <- data[1:2, ]
   new$z <- factor(c("novel", "a"))
-  stopifnot(identical(predict(fitted, new, type = "prob"), venn_abers_details(fitted, new)$prediction))
-  for (new in list(data[c("id", "z")], transform(data, p = as.character(p)))) {
-    expect_error(predict(fitted, new, type = "prob"), "p")
-    expect_error(venn_abers_details(fitted, new), "p")
+  # parsnip >= 1.7.0 turns novel levels into NA with a warning; older versions
+  # pass them on silently. Every other warning still reaches the suite.
+  allow_novel_level_warning <- function(expr) {
+    withCallingHandlers(expr, warning = function(w) {
+      if (grepl("Novel level found in column \"z\"", conditionMessage(w), fixed = TRUE)) {
+        invokeRestart("muffleWarning")
+      }
+    })
+  }
+  stopifnot(identical(allow_novel_level_warning(predict(fitted, new, type = "prob")),
+                      allow_novel_level_warning(venn_abers_details(fitted, new))$prediction))
+  for (case in list(list(data[c("id", "z")], "The required column \"p\" is missing."),
+                    list(transform(data, p = as.character(p)), "Can't convert `data$p`"))) {
+    expect_error(predict(fitted, case[[1L]], type = "prob"), case[[2L]])
+    expect_error(venn_abers_details(fitted, case[[1L]]), case[[2L]])
   }
   for (bad in list(NULL, "l", "Brier", NA_character_, c("log", "brier"))) {
-    expect_error(predict(fitted, data, type = "prob", loss = bad), "loss")
-    expect_error(venn_abers_details(fitted, data, loss = bad), "loss")
+    expect_error(predict(fitted, data, type = "prob", loss = bad), "`loss` must be one of: log, brier.")
+    expect_error(venn_abers_details(fitted, data, loss = bad), "`loss` must be one of: log, brier.")
   }
-  expect_error(predict(fitted, data, type = "prob", los = "brier"), "los")
-  expect_error(venn_abers_details(fitted, data, los = "brier"), "los")
-  expect_error(predict(fitted, data, type = "p"), "type")
+  expect_error(predict(fitted, data, type = "prob", los = "brier"), "`...` must be empty; unsupported argument: los.")
+  expect_error(venn_abers_details(fitted, data, los = "brier"), "`...` must be empty; unsupported argument: los.")
+  expect_error(predict(fitted, data, type = "p"), "`type` must be one of: prob, class.")
 
   # All rejected constructor/fit inputs must precede inner training.
   before <- counts$fit
   for (name in c(".pred", ".pred_class", ".pred_yes", ".row", ".config", "id", "id1", "id2", "id12")) {
-    expect_error(calibrated_workflow(base, name), name)
+    expect_error(calibrated_workflow(base, name), paste0("Outcome '", name, "' is reserved for prediction/resample metadata"))
   }
   for (name in c("class", ".pred_yes")) {
     bad <- data
     levels(bad$truth)[1L] <- name
-    expect_error(generics::fit(calibrated_workflow(base, "truth"), bad), name)
+    expect_error(generics::fit(calibrated_workflow(base, "truth"), bad), paste0("Class '", name,
+      "' is reserved for native predictions"))
   }
-  for (outcome in list(c("truth", "p"), "", NA_character_)) expect_error(calibrated_workflow(base, outcome), "outcome")
-  expect_error(calibrated_workflow(base, "truth", predictors = c("p", "truth")), "truth")
-  expect_error(calibrated_workflow(base, "truth", predictors = c("p", "p")), "p")
+  expect_error(calibrated_workflow(base, c("truth", "p")), "`outcome` must name one column.")
+  expect_error(calibrated_workflow(base, ""), "Invalid outcome name ''")
+  expect_error(calibrated_workflow(base, NA_character_), "Invalid outcome name 'NA'")
+  expect_error(calibrated_workflow(base, "truth", predictors = c("p", "truth")), "Outcome 'truth' is also a predictor.")
+  expect_error(calibrated_workflow(base, "truth", predictors = c("p", "p")),
+    "Invalid predictor name 'p': names must be unique, nonmissing and nonempty")
   for (option in c("v", "m", "epsilon", "calibration_p", "clas", "unknown")) {
-    expect_error(do.call(calibrated_workflow, c(list(base, "truth"), setNames(list(NULL), option))), option)
+    expect_error(do.call(calibrated_workflow, c(list(base, "truth"), setNames(list(NULL), option))),
+      switch(option, v = "`v` requires method = 'cross'.",
+        m = , epsilon = "`m` and `epsilon` require a regression workflow.",
+        paste0("`...` must be empty; unsupported argument: ", option, ".")))
   }
-  expect_error(calibrated_workflow(work = base, outcome = "truth"), "work")
-  expect_error(calibrated_workflow(base, out = "truth"), "out")
-  for (method in c("cro", "ind", "inductive ")) expect_error(calibrated_workflow(base, "truth", method = method), "method")
-  for (classification in c("ov", "OVR", "bin")) expect_error(calibrated_workflow(base, "truth", classification = classification), "classification")
+  expect_error(calibrated_workflow(work = base, outcome = "truth"), "Unknown argument: 'work'.")
+  expect_error(calibrated_workflow(base, out = "truth"), "Unknown argument: 'out'.")
+  for (method in c("cro", "ind", "inductive ")) expect_error(calibrated_workflow(base, "truth", method = method),
+    "`method` must be one of: inductive, cross.")
+  for (classification in c("ov", "OVR", "bin")) expect_error(calibrated_workflow(base, "truth", classification = classification),
+    "`classification` must be one of: binary, ovo, ovr.")
   for (prop in list(0, 1, -.1, Inf, NA_real_, TRUE, numeric(), c(.1, .2))) {
-    expect_error(calibrated_workflow(base, "truth", calibration_prop = prop), "calibration_prop")
+    expect_error(calibrated_workflow(base, "truth", calibration_prop = prop),
+      "`calibration_prop` must be one number strictly between 0 and 1.")
   }
   for (precision in list(TRUE, .5, Inf, NA_real_, numeric(), "2", matrix(2))) {
-    expect_error(calibrated_workflow(base, "truth", precision = precision), "precision")
+    expect_error(calibrated_workflow(base, "truth", precision = precision),
+      "`precision` must be NULL or one finite numeric whole number.")
   }
   for (seed in list(TRUE, 1.5, Inf, NA_real_, 2^32, numeric())) {
-    expect_error(calibrated_workflow(base, "truth", seed = seed), "seed")
+    expect_error(calibrated_workflow(base, "truth", seed = seed), "`seed` must be NULL or one integer in R's seed range.")
   }
-  expect_error(calibrated_workflow(base, "truth", strata = "truth"), "strata")
+  expect_error(calibrated_workflow(base, "truth", strata = "truth"),
+    "`strata` must be NULL (classification outcome stratification; none for regression) or FALSE.")
   for (truth in list(as.character(data$truth), as.integer(data$truth),
                     factor(rep("a", 40)), factor(rep(c("a", "b", "c", "a"), 10)),
                     factor(rep("a", 40), levels = c("a", "b")))) {
     bad <- data
     bad$truth <- truth
-    expect_error(generics::fit(calibrated_workflow(base, "truth"), bad), "")
+    expect_error(generics::fit(calibrated_workflow(base, "truth"), bad), if (nlevels(truth) == 2L)
+      "Outcome 'truth' must contain all classes in the development data." else
+      "Outcome 'truth' must be a nonmissing factor with exactly two levels.")
   }
   bad <- data
   names(bad)[2L] <- "p"
-  expect_error(generics::fit(calibrated_workflow(base, "truth"), bad), "p")
+  expect_error(generics::fit(calibrated_workflow(base, "truth"), bad),
+    "Invalid input column name 'p': names must be unique, nonmissing and nonempty")
   stopifnot(counts$fit == before)
 
   trained <- generics::fit(base, data)
-  expect_error(calibrated_workflow(trained, "truth"), "fitted")
+  expect_error(calibrated_workflow(trained, "truth"), "`workflow` is already fitted.")
   reg <- workflows::workflow() |> workflows::add_formula(truth ~ p) |>
     workflows::add_model(parsnip::linear_reg(engine = "lm"))
   stopifnot(workflows::extract_spec_parsnip(calibrated_workflow(reg, "truth"))$mode == "regression")
-  expect_error(generics::fit(calibrated_workflow(reg, "truth"), data), "regression truth")
+  expect_error(generics::fit(calibrated_workflow(reg, "truth"), data),
+    "`truth regression truth` must be a numeric vector of finite values.")
   recipe <- recipes::recipe(truth ~ p + id, data)
   prepped <- recipes::prep(recipe)
   # workflows itself rejects prepped recipes, before the constructor can see one.
-  expect_error(workflows::add_recipe(workflows::workflow(), prepped), "trained")
+  expect_error(workflows::add_recipe(workflows::workflow(), prepped), "trained recipe")
   tuned <- workflows::update_model(base, parsnip::set_engine(reference, "reference", output = quote(tune())))
-  expect_error(calibrated_workflow(tuned, "truth"), "tune")
-  if (requireNamespace("tailor", quietly = TRUE)) {
-    post <- workflows::add_tailor(base, tailor::tailor() |> tailor::adjust_probability_threshold(.5))
-    expect_error(calibrated_workflow(post, "truth"), "postprocessor")
-  }
+  expect_error(calibrated_workflow(tuned, "truth"), "Resolve all tune() placeholders before calibration.")
   for (output in c("missing", "duplicate", "unknown", "nonfinite", "nonnumeric", "range", "sum")) {
     bad <- workflows::update_model(base, parsnip::set_engine(reference, "reference", output = output))
-    expect_error(generics::fit(calibrated_workflow(bad, "truth", seed = 42), data), "probabilit")
+    expect_error(generics::fit(calibrated_workflow(bad, "truth", seed = 42), data),
+      "Inductive1 base workflow must return finite probabilities for original classes 'a b'")
   }
 
   # Balanced tied calibration gives exactly .5: both losses favor the event.
@@ -228,7 +253,8 @@ if (all(vapply(integration_packages, requireNamespace, logical(1), quietly = TRU
   fit <- generics::fit(calibrated_workflow(base, "truth", calibration_prop = .5, strata = FALSE, seed = 4), tiny)
   stopifnot(workflows::extract_fit_engine(fit)$calibrator$observations == 1L)
   before <- counts$fit
-  expect_error(generics::fit(calibrated_workflow(base, "truth", calibration_prop = .99, seed = 4), tiny), "nonempty")
+  expect_error(generics::fit(calibrated_workflow(base, "truth", calibration_prop = .99, seed = 4), tiny),
+    "inductive rsample split failed (nonempty training and calibration required)")
   stopifnot(counts$fit == before)
 
   # Held-out extremes never affect imputation or scaling learned by the recipe.
@@ -250,7 +276,11 @@ if (all(vapply(integration_packages, requireNamespace, logical(1), quietly = TRU
             abs(learned$steps[[1L]]$medians[["id"]] - median(expected)) < 1e-10,
             abs(learned$steps[[2L]]$means[["id"]] - mean(expected)) < 1e-10,
             abs(learned$steps[[2L]]$sds[["id"]] - sd(expected)) < 1e-10)
-}
+
+  skip_if_no_packages("tailor")
+  post <- workflows::add_tailor(base, tailor::tailor() |> tailor::adjust_probability_threshold(.5))
+  expect_error(calibrated_workflow(post, "truth"),
+    "Additional workflow postprocessors require an explicit matching `postprocessing` request.")
 
   testthat::expect_true(TRUE)
 })

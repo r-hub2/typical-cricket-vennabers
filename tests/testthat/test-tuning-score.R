@@ -1,5 +1,5 @@
 testthat::test_that("Grid IDs and Bayes values share strict candidate scoring", {
-  testthat::skip_if_not_installed("yardstick")
+  skip_if_no_integration("yardstick")
   data <- data.frame(truth = c(1, 2, 3, 4))
   plans <- list("Repeat1/Fold1" = list(assessment = 1:2),
                 "Repeat1/Fold2" = list(assessment = 3:4))

@@ -264,6 +264,7 @@
       0.6666666666666666
     ]
   },
+  "generator": "tools/generate-cross-fixtures.py",
   "fixture_sha256": {
     "cross-calibration.csv": "62efbe6f65b38b33bef0d2f1be10b14ffac4270436d34f9b32631420685895e8",
     "cross-combined.csv": "987247c4d8c5e80e7297ec971624901971a562377b59087336b1ceeb5ca5fb45",

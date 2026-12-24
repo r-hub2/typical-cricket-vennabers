@@ -1,9 +1,9 @@
 testthat::test_that("schema", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
-error <- function(expr, pattern = "") {
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
+error <- function(expr, text) {
   result <- tryCatch(force(expr), error = identity)
-  stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result)))
+  stopifnot(inherits(result, "error"), grepl(text, conditionMessage(result), fixed = TRUE))
 }
 # Schema construction/encoding does not require optional integration packages.
 d <- data.frame(x = c(.13, .81, .37), z = factor(c("a b", "a-b", "a b")),
@@ -22,23 +22,23 @@ reordered[[s$outcome]] <- factor(reordered[[s$outcome]], levels = rev(levels(d[[
 stopifnot(identical(venn_abers_encode(reordered, s), e),
           nrow(venn_abers_encode(d[0, ], s)) == 0L,
           !s$encoded_outcome %in% names(venn_abers_encode(d[1:2], s)))
-error(venn_abers_encode(d[1], s), "missing")
-error(venn_abers_encode(cbind(d, extra = 1), s), "Unknown")
+error(venn_abers_encode(d[1], s), "Input is missing required predictors.")
+error(venn_abers_encode(cbind(d, extra = 1), s), "Unknown input columns: extra.")
 for (bad_names in list(c("x", "x", "y"), c("", "z", "y"), c(NA, "z", "y"))) {
   bad <- d; names(bad) <- bad_names
-  error(venn_abers_schema(bad, "y"), "name")
-  error(venn_abers_encode(bad, s), "name")
+  error(venn_abers_schema(bad, "y"), "Invalid input column name '")
+  error(venn_abers_encode(bad, s), "Invalid input column name '")
 }
 bad <- d; bad[[s$outcome]] <- factor(c("new", "class", "class"))
-error(venn_abers_encode(bad, s), "Unknown")
+error(venn_abers_encode(bad, s), "Unknown outcome classes.")
 for (field in names(s)) {
   bad <- s; bad[[field]] <- NULL
-  error(venn_abers_encode(d, bad), "schema")
+  error(venn_abers_encode(d, bad), "Invalid or incomplete `schema` mapping.")
 }
 bad <- s; bad$columns <- bad$columns[-1]
-error(venn_abers_encode(d, bad), "schema")
+error(venn_abers_encode(d, bad), "Invalid or incomplete `schema` mapping.")
 bad <- s; bad$classes[2] <- bad$classes[1]
-error(venn_abers_encode(d, bad), "schema")
+error(venn_abers_encode(d, bad), "Invalid or incomplete `schema` mapping.")
 # Decoding uses exact probability names, retaining dimensions and separate roles.
 p <- setNames(data.frame(c(.1, .9, .3), c(.9, .1, .7)), paste0(".pred_", unname(s$classes)))
 p$.pred_class <- factor(c(s$classes[2], s$classes[1], s$classes[2]), levels = unname(s$classes))
@@ -57,15 +57,15 @@ for (rows in list(1:3, 1L, integer())) {
 }
 only <- venn_abers_decode(p[1:2], s)
 stopifnot(is.null(only$class), is.null(only$truth), is.null(only$details), is.null(only$identity))
-error(venn_abers_decode(p[-1], s), "probabilit")
+error(venn_abers_decode(p[-1], s), "Incomplete or unknown probability mapping.")
 bad <- p; names(bad)[2] <- names(bad)[1]
-error(venn_abers_decode(bad, s), "name")
+error(venn_abers_decode(bad, s), "Invalid input column name '.pred_vaL0001': names must be unique, nonmissing and nonempty")
 bad <- p; names(bad)[1] <- ".pred_unknown"
-error(venn_abers_decode(bad, s), "probabilit")
+error(venn_abers_decode(bad, s), "Incomplete or unknown probability mapping.")
 bad <- p; bad$.pred_class <- factor("vaL9999")
-error(venn_abers_decode(bad, s), "Unknown")
+error(venn_abers_decode(bad, s), "Unknown encoded classes in class.")
 bad <- p; attr(bad, "vennabers_schema") <- venn_abers_schema(d, s$outcome)
-error(venn_abers_decode(bad, s), "different schema")
+error(venn_abers_decode(bad, s), "Object is bound to a different schema.")
 # A code-looking original is encoded by its own identity, even at another position.
 shifted <- d[c(3, 2, 1)]
 shifted[[2]] <- as.Date("2020-01-01") + 1:3
@@ -75,7 +75,8 @@ stopifnot(ss$columns[["vaV0001"]] != "vaV0001", identical(se[[3]], d[[1]]),
           identical(se[[2]], shifted[[2]]), identical(rownames(se), rownames(shifted)))
 for (value in c("", NA_character_)) {
   bad <- d; levels(bad[[s$outcome]]) <- c("class", value)
-  error(venn_abers_schema(bad, s$outcome))
+  error(venn_abers_schema(bad, s$outcome),
+    if (is.na(value)) "Schema outcome must be a factor with exactly two levels." else "Invalid class name ''")
 }
 bad <- d; bad[[s$outcome]][1] <- NA
 stopifnot(is.na(venn_abers_encode(bad, s)[[s$encoded_outcome]][1]))
@@ -89,7 +90,8 @@ for (method in c("ovo", "ovr")) {
   stopifnot(identical(ms$class_levels, levels(multi[[s$outcome]])),
             identical(levels(me[[ms$encoded_outcome]]), unname(ms$classes)),
             is.null(ms$event_level), is.null(ms$event_class))
-  error(venn_abers_schema(multi, s$outcome, classification = method, event_level = "first"), "event_level")
+  error(venn_abers_schema(multi, s$outcome, classification = method, event_level = "first"),
+    "`event_level` requires classification = 'binary'.")
 }
 # Numeric 0/1 is regression; encoding never turns it into factor levels.
 r <- d; r[[s$outcome]] <- c(0L, 1L, 0L)
@@ -97,8 +99,10 @@ rs <- venn_abers_schema(r, s$outcome)
 re <- venn_abers_encode(r, rs)
 assert_conditions(rs$mode == "regression", is.null(rs$class_levels), is.null(rs$classification),
           is.null(rs$event_class), identical(re[[rs$encoded_outcome]], r[[s$outcome]]))
-error(venn_abers_schema(r, s$outcome, classification = "binary"), "Regression")
-error(venn_abers_schema(r, s$outcome, event_level = "first"), "Regression")
+error(venn_abers_schema(r, s$outcome, classification = "binary"),
+  "Regression does not accept explicit classification or event_level options.")
+error(venn_abers_schema(r, s$outcome, event_level = "first"),
+  "Regression does not accept explicit classification or event_level options.")
 # Decode only existing roles; numbers and diagnostic identities are unchanged.
 for (method in c("ovo", "ovr")) {
   ms <- venn_abers_schema(multi, s$outcome, classification = method)
@@ -123,9 +127,9 @@ for (method in c("ovo", "ovr")) {
       stopifnot(identical(decoded$details[[cl]], ms$class_levels[match(diagnostic[[cl]][seq_len(n)], ms$classes)]))
     }
   }
-  error(venn_abers_decode(native[-1], ms), "probabilit")
+  error(venn_abers_decode(native[-1], ms), "Incomplete or unknown probability mapping.")
   bad <- diagnostic; bad$event_class <- "unknown"
-  error(venn_abers_decode(list(prediction = native, details = bad), ms), "Unknown")
+  error(venn_abers_decode(list(prediction = native, details = bad), ms), "Unknown encoded classes in event_class.")
 }
 for (outcome in c(".pred", ".pred_class", ".pred_vaL0001", ".row", ".config", "id", "id2", "a b")) {
   names(r)[3] <- outcome
@@ -147,9 +151,9 @@ for (outcome in c(".pred", ".pred_class", ".pred_vaL0001", ".row", ".config", "i
   only <- venn_abers_decode(native[".pred"], rs)
   stopifnot(identical(names(only), c("outcome", "prediction")))
   bad <- native; bad$.pred <- "1"
-  error(venn_abers_decode(bad, rs), "numeric")
+  error(venn_abers_decode(bad, rs), "`prediction` must be a numeric vector of finite values.")
   bad <- native; bad$.pred_class <- factor("vaL0001")
-  error(venn_abers_decode(bad, rs), "Unknown")
+  error(venn_abers_decode(bad, rs), "Unknown encoded output columns.")
 }
 # Every new schema mode rejects incomplete mappings and foreign bindings.
 for (schema in list(ms, rs)) {
@@ -160,17 +164,17 @@ for (schema in list(ms, rs)) {
   stopifnot(identical(venn_abers_encode(reordered, schema), encoded))
   for (field in names(schema)) {
     broken <- schema; broken[[field]] <- NULL
-    error(venn_abers_encode(original, broken), "schema")
+    error(venn_abers_encode(original, broken), "Invalid or incomplete `schema` mapping.")
   }
   broken <- schema; broken$columns[2] <- broken$columns[1]
-  error(venn_abers_encode(original, broken), "schema")
-  error(venn_abers_encode(original[-1], schema), "missing")
-  error(venn_abers_encode(cbind(original, unknown = 1), schema), "Unknown")
+  error(venn_abers_encode(original, broken), "Invalid or incomplete `schema` mapping.")
+  error(venn_abers_encode(original[-1], schema), "Input is missing required predictors.")
+  error(venn_abers_encode(cbind(original, unknown = 1), schema), "Unknown input columns: unknown.")
   foreign <- original; names(foreign)[1] <- "foreign predictor"
   foreign_schema <- if (schema$mode == "regression") venn_abers_schema(foreign, schema$outcome) else
     venn_abers_schema(foreign, schema$outcome, classification = schema$classification)
   attr(original, "vennabers_schema") <- foreign_schema
-  error(venn_abers_encode(original, schema), "different schema")
+  error(venn_abers_encode(original, schema), "Object is bound to a different schema.")
 }
 
   testthat::expect_true(TRUE)

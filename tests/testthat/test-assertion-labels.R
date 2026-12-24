@@ -30,7 +30,7 @@ source(if (file.exists(file.path(examples, "assertions.R"))) {
   file.path(examples, "assertions.R")
 } else {
   system.file("examples", "assertions.R", package = "vennabers")
-})
+}, local = TRUE)
 
 failure <- tryCatch({
   cases <- list(list(name = "first"))

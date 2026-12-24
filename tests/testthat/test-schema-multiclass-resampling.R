@@ -1,16 +1,16 @@
-testthat::test_that("schema-multiclass-resampling", {
 library(vennabers)
-if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes", "nnet", "future"),
-               requireNamespace, logical(1), quietly = TRUE))) local({
+
+testthat::test_that("schema-multiclass-resampling", {
+  skip_if_no_integration("nnet", "tune", "yardstick", "future")
   example <- new.env()
   sys.source(system.file("examples", "encoded-multiclass-regression.R", package = "vennabers"), example)
   check <- example$check_encoded_evaluation
-  error <- function(expr) {
+  error <- function(expr, text) {
     e <- tryCatch(suppressWarnings(force(expr)), error = identity)
-    stopifnot(inherits(e, "error"))
+    stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
   }
-  saved <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); output <- tempfile(fileext = ".log")
-  on.exit(unlink(c(saved, script, output)), add = TRUE)
+  saved <- tempfile(fileext = ".rds")
+  on.exit(unlink(saved), add = TRUE)
   for (case in example$examples) {
     schema <- case$schema; data <- case$data; outcome <- schema$encoded_outcome
     base <- case$base; outer <- case$outer
@@ -63,13 +63,14 @@ if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes", "nnet",
               identical(tune::collect_metrics(automatic, summarize = FALSE), tune::collect_metrics(explicit, summarize = FALSE)))
     global <- if (method == "cross") rsample::vfold_cv(data, v = 2) else rsample::initial_split(data)
     bad <- suppressWarnings(run(calibrated_workflow(base, outcome, schema = schema, method = method, splits = global)))
-    error(check(bad, outer, schema))
+    error(check(bad, outer, schema), "nrow(notes) == 0L")
     stopifnot(nrow(tune::collect_notes(bad)) == nrow(outer))
     fail_metric <- if (regression) yardstick::new_numeric_metric(function(data, ...) stop("metric failed"), direction = "minimize") else
       yardstick::new_prob_metric(function(data, ...) stop("metric failed"), direction = "minimize")
     bad <- suppressWarnings(run(case$model, if (regression) yardstick::metric_set(yardstick::rmse, fail_metric) else
                                  yardstick::metric_set(yardstick::brier_class, fail_metric)))
-    error(check(bad, outer, schema))
+    # tune cannot collect a metric that failed, so the check stops before its audit of the notes.
+    testthat::expect_error(suppressWarnings(check(bad, outer, schema)), class = "vctrs_error_incompatible_type")
     stopifnot(nrow(tune::collect_notes(bad)) > 0L)
     first <- rsample::analysis(outer$splits[[1]])[[1]]
     partial <- function(local) {
@@ -77,14 +78,14 @@ if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes", "nnet",
       resolver(local)
     }
     bad <- suppressWarnings(run(calibrated_workflow(base, outcome, schema = schema, method = method, splits = partial)))
-    error(check(bad, outer, schema))
+    error(check(bad, outer, schema), "nrow(notes) == 0L")
     stopifnot(nrow(tune::collect_notes(bad)) > 0L, nrow(tune::collect_predictions(bad)) < nrow(checked$decoded$identity))
     # Failed inner models cannot be replaced by surviving fold predictions.
     broken <- if (regression) parsnip::linear_reg(engine = "lm") |> parsnip::set_engine("lm", qr = NA) else
       parsnip::multinom_reg(engine = "nnet") |> parsnip::set_engine("nnet", MaxNWts = 1)
     bad <- suppressWarnings(run(calibrated_workflow(workflows::update_model(base, broken), outcome,
                                                    schema = schema, method = method, seed = 42)))
-    error(check(bad, outer, schema))
+    error(check(bad, outer, schema), "nrow(notes) == 0L")
     stopifnot(nrow(tune::collect_notes(bad)) == nrow(outer))
     for (change in c("missing", "duplicate", "config", "metric", "truth")) {
       bad <- automatic
@@ -93,7 +94,9 @@ if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes", "nnet",
       if (change == "config") bad$.predictions[[1]]$.config <- "unexpected"
       if (change == "metric") bad$.metrics[[1]] <- bad$.metrics[[1]][-1, ]
       if (change == "truth") bad$.predictions[[1]][[outcome]][1] <- NA
-      error(check(bad, outer, schema))
+      # A regression schema refuses a missing truth while decoding, before the audit.
+      error(check(bad, outer, schema), if (change == "truth" && regression)
+        "`truth` must be a numeric vector of finite values." else encoded_audit_rejection[[change]])
     }
     # Full native and decoded roles survive fresh-process restore and two workers.
     snapshot <- function(fit, data, schema) lapply(c(0L, 1L, 3L), function(n) {
@@ -104,9 +107,8 @@ if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes", "nnet",
       list(native = native, decoded = lapply(native, venn_abers_decode, schema = schema))
     })
     saveRDS(list(case = case, snapshot = snapshot, expected = snapshot(case$fit, data, schema), checked = checked), saved)
-    writeLines(c(
-      paste0('.libPaths(', paste(deparse(.libPaths()), collapse = ''), ')'),
-      'library(vennabers); loadNamespace("workflows"); loadNamespace("stats"); loadNamespace("nnet")',
+    run_vennabers_process(c(
+      'loadNamespace("workflows"); loadNamespace("stats"); loadNamespace("nnet")',
       paste0('s <- readRDS(', deparse(saved), '); c <- s$case'),
       'source(system.file("examples", "check-encoded-evaluation.R", package = "vennabers"))',
       'stopifnot(identical(s$snapshot(c$fit, c$data, c$schema), s$expected),',
@@ -127,9 +129,7 @@ if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes", "nnet",
       '  stopifnot(identical(workflows::extract_fit_engine(a[[i]])$schema, c$schema),',
       '    identical(s$snapshot(a[[i]], c$data, c$schema), s$snapshot(b[[i]], c$data, c$schema)))',
       '}'
-    ), script)
-    status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = output, stderr = output)
-    if (status != 0L) stop(paste(readLines(output), collapse = "\n"))
+    ))
   }
   # Preserve metric conventions even at exact zero/one probability extremes.
   for (k in 2:4) {
@@ -144,7 +144,6 @@ if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes", "nnet",
               abs(yardstick::brier_class_vec(original$y, estimate) - brier_score(original$y, decoded) / 2) <= 1e-10,
               identical(unname(decoded), p))
   }
-})
 
   testthat::expect_true(TRUE)
 })

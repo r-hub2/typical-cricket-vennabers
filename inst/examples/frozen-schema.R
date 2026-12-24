@@ -1,5 +1,5 @@
 # Keep the schema from BEFORE training. Later data are explicitly encoded with it.
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 # Separate earlier model/recipe learning, earlier postprocessing, new VA
 # calibration, and independent assessment. Never rebuild a schema from calibration.
 packages <- c("workflows", "parsnip", "recipes", "tailor", "probably", "nnet", "mgcv",

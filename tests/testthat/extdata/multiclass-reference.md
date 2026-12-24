@@ -16,14 +16,26 @@ The oracle is Python `venn-abers` **1.5.4**, commit
 release sdist SHA-256:
 `a6bf5383e618ce42d0ecb2335bba0d6b104ecbe979041f10019b57572364bc69`.
 `ovo-environment.json` and `ovr-environment.json` record the actual generating
-Python/platform/dependency versions, reference identities, and all CSV hashes.
+Python/platform/dependency versions, reference identities, the generator, and
+all CSV hashes.
 
-The combined generator is preserved at Git commit `02380de` as
-`tools/generate-multiclass-fixtures.py`; the earlier OvO-only generator is at
-`1341198` as `tools/generate-ovo-fixtures.py`. Generation checks the installed
-module hash and package version before running. Both originally wrote to
-`inst/extdata`; the unchanged fixtures now live in `tests/testthat/extdata`.
-Restoring generators for a fresh checkout belongs to v1.0 ticket 19.
+The generator is `tools/generate-multiclass-fixtures.py` in the source
+repository; it replaced an OvO-only predecessor (commit `1341198`). It checks
+the installed module hash and package version before running and reads the pin
+from `cross-environment.json` in its output directory, so run
+`tools/generate-cross-fixtures.py` into the same directory first. From the
+repository root:
+
+```sh
+uv run --no-project --python 3.14.6 --with venn-abers==1.5.4 \
+  --with numpy==2.5.2 --with scipy==1.18.1 --with pandas==3.0.5 \
+  --with scikit-learn==1.9.0 \
+  python -I tools/generate-multiclass-fixtures.py <out>
+```
+
+In the recorded environment it reproduces all six stored files byte for byte.
+`tools/RELEASE.md` ("Parity fixture generators (1.x)") describes the full
+rerun and the review of a new reference release.
 
 ## Reference components and R extensions
 

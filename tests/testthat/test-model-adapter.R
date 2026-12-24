@@ -30,13 +30,16 @@ testthat::test_that("model_adapter() builds an unfitted parsnip spec and rejects
   testthat::expect_identical(callbacks[c("fit", "predict")], list(fit = fit, predict = predict))
   testthat::expect_true("vennabers" %in% generics::required_pkgs(spec))
   testthat::expect_identical(nrow(generics::tune_args(spec)), 0L)
-  testthat::expect_error(model_adapter("censored regression", fit, predict), "`mode` must be one of: classification, regression")
-  testthat::expect_error(model_adapter(c("classification", "regression"), fit, predict), "`mode` must be one of")
-  testthat::expect_error(model_adapter("classification", "glm", predict), "`fit` must be a function\\(x, y\\)")
-  testthat::expect_error(model_adapter("classification", fit, NULL), "`predict` must be a function\\(object, new_data\\)")
-  testthat::expect_error(model_adapter("classification", fit), "Supply `mode`, `fit` and `predict`")
-  testthat::expect_error(model_adapter("classification", fit, pred = predict), "Unknown argument: .pred.")
-  testthat::expect_error(model_adapter("classification", fit, predict, seed = 1), "unused argument")
+  testthat::expect_error(model_adapter("censored regression", fit, predict),
+    "`mode` must be one of: classification, regression", fixed = TRUE)
+  testthat::expect_error(model_adapter(c("classification", "regression"), fit, predict), "`mode` must be one of", fixed = TRUE)
+  testthat::expect_error(model_adapter("classification", "glm", predict), "`fit` must be a function(x, y)", fixed = TRUE)
+  testthat::expect_error(model_adapter("classification", fit, NULL),
+    "`predict` must be a function(object, new_data)", fixed = TRUE)
+  testthat::expect_error(model_adapter("classification", fit), "Supply `mode`, `fit` and `predict`", fixed = TRUE)
+  testthat::expect_error(model_adapter("classification", fit, pred = predict), "Unknown argument: 'pred'.", fixed = TRUE)
+  # R names the unused argument, whatever the language of its message.
+  testthat::expect_error(model_adapter("classification", fit, predict, seed = 1), "(seed = 1)", fixed = TRUE)
 })
 
 testthat::test_that("callbacks learn on prepared local rows and calibrate like the native GLM", {
@@ -114,24 +117,32 @@ testthat::test_that("shared multiclass and regression adapters match their nativ
 testthat::test_that("prediction contract violations fail concretely with fold and full-fit context", {
   skip_if_no_integration()
   d <- adapter_binary()
-  fails <- function(predict, pattern, fit = function(x, y) levels(y), ..., mode = "classification", data = d$train) {
+  fails <- function(predict, message, fit = function(x, y) levels(y), ..., mode = "classification", data = d$train) {
     spec <- model_adapter(mode, fit, predict)
-    testthat::expect_error(generics::fit(calibrated_workflow(adapter_base(spec, data), "truth", seed = 1, ...), data), pattern)
+    testthat::expect_error(generics::fit(calibrated_workflow(adapter_base(spec, data), "truth", seed = 1, ...), data), message, fixed = TRUE)
   }
+  returned <- function(text) paste0("Inductive1 base workflow probability prediction for original classes 'yes', 'no' ",
+    "and input columns 'x', 'z', 'truth': model_adapter() `predict` ", text)
+  shape <- "must return a numeric matrix with columns named by the classes 'yes', 'no'; received a "
+  finite <- "must return finite probabilities in [0, 1] that sum to 1 in every row; invalid in rows 1, 2, 3, 4, 5 and 19 more."
   probs <- function(object, n, p = .3) matrix(c(rep(p, n), rep(1 - p, n)), n, 2L, dimnames = list(NULL, object))
   fails(function(object, new_data) probs(object, nrow(new_data))[, 1L],
-        "Inductive1 base workflow probability prediction.*must return a numeric matrix with columns named by the classes .yes., .no.; received a numeric of length")
-  fails(function(object, new_data) unname(probs(object, nrow(new_data))), "must return a numeric matrix with columns named")
-  fails(function(object, new_data) as.data.frame(probs(object, nrow(new_data))), "received a data.frame with dimensions")
-  fails(function(object, new_data) probs(object, nrow(new_data))[, 1L, drop = FALSE], "returned no column for class .no.")
-  fails(function(object, new_data) probs(c("yes", "yes"), nrow(new_data)), "returned duplicate column .yes.")
-  fails(function(object, new_data) probs(c("yes", "No"), nrow(new_data)), "returned column for unknown class .No.")
-  fails(function(object, new_data) probs(object, nrow(new_data) + 1L), "returned 25 rows for 24 input rows")
-  fails(function(object, new_data) probs(object, nrow(new_data), p = 1.2), "must return finite probabilities in \\[0, 1\\] that sum to 1")
-  fails(function(object, new_data) probs(object, nrow(new_data), p = NA), "finite probabilities")
-  fails(function(object, new_data) probs(object, nrow(new_data)) * .99, "sum to 1 in every row")
-  fails(function(object, new_data) stop("no model"), "Inductive1 base workflow probability prediction.*model_adapter\\(\\) `predict` callback: no model")
-  fails(function(object, new_data) probs(object, nrow(new_data)), "Inductive1 base workflow training: model_adapter\\(\\) `fit` callback: bad start",
+        returned(paste0(shape, "numeric of length 24.")))
+  fails(function(object, new_data) unname(probs(object, nrow(new_data))), returned(paste0(shape,
+    "matrix with dimensions 24 x 2.")))
+  fails(function(object, new_data) as.data.frame(probs(object, nrow(new_data))), returned(paste0(shape,
+    "data.frame with dimensions 24 x 2.")))
+  fails(function(object, new_data) probs(object, nrow(new_data))[, 1L, drop = FALSE], returned("returned no column for class 'no'"))
+  fails(function(object, new_data) probs(c("yes", "yes"), nrow(new_data)), returned("returned duplicate column 'yes'"))
+  fails(function(object, new_data) probs(c("yes", "No"), nrow(new_data)), returned("returned column for unknown class 'No'"))
+  fails(function(object, new_data) probs(object, nrow(new_data) + 1L), returned("returned 25 rows for 24 input rows."))
+  fails(function(object, new_data) probs(object, nrow(new_data), p = 1.2), returned(finite))
+  fails(function(object, new_data) probs(object, nrow(new_data), p = Inf), returned(finite))
+  fails(function(object, new_data) probs(object, nrow(new_data), p = NA),
+    "Inductive1 base workflow returned a missing prediction for all 24 calibration rows.")
+  fails(function(object, new_data) probs(object, nrow(new_data)) * .99, returned(finite))
+  fails(function(object, new_data) stop("no model"), returned("callback: no model"))
+  fails(function(object, new_data) probs(object, nrow(new_data)), "Inductive1 base workflow training: model_adapter() `fit` callback: bad start",
         fit = function(x, y) stop("bad start"))
   second <- local({
     calls <- 0L
@@ -140,17 +151,19 @@ testthat::test_that("prediction contract violations fail concretely with fold an
       if (calls == 2L) stop("second fold") else levels(y)
     }
   })
-  fails(function(object, new_data) probs(object, nrow(new_data)), "Fold2 base workflow training: model_adapter\\(\\) `fit` callback: second fold",
+  fails(function(object, new_data) probs(object, nrow(new_data)), "Fold2 base workflow training: model_adapter() `fit` callback: second fold",
         fit = second, method = "cross")
   # Full1 is fitted after every source and keeps its own context.
-  fails(function(object, new_data) probs(object, nrow(new_data)), "Full1 base workflow training: model_adapter\\(\\) `fit` callback: all rows",
+  fails(function(object, new_data) probs(object, nrow(new_data)), "Full1 base workflow training: model_adapter() `fit` callback: all rows",
         fit = function(x, y) if (nrow(x) == 120L) stop("all rows") else levels(y), prediction_model = "full")
   regression <- data.frame(x = sin(1:40), truth = cos(1:40))
   for (case in list(list(function(object, new_data) matrix(0, nrow(new_data), 1L), "received a matrix with dimensions 8 x 1"),
                     list(function(object, new_data) numeric(nrow(new_data) - 1L), "received a numeric of length 7 for 8 input rows"),
-                    list(function(object, new_data) c(Inf, numeric(nrow(new_data) - 1L)), "one finite value per input row"),
+                    list(function(object, new_data) c(Inf, numeric(nrow(new_data) - 1L)),
+                      "received a numeric of length 8 for 8 input rows, infinite in row 1"),
                     list(function(object, new_data) as.character(seq_len(nrow(new_data))), "received a character"))) {
-    fails(case[[1L]], paste0("Inductive1 base workflow numeric prediction: model_adapter\\(\\) `predict` must return a numeric vector.*", case[[2L]]),
+    fails(case[[1L]], paste0("Inductive1 base workflow numeric prediction: model_adapter() `predict` must return ",
+      "a numeric vector with one finite value per input row; ", case[[2L]]),
           fit = function(x, y) NULL, mode = "regression", data = regression)
   }
 })
@@ -179,16 +192,16 @@ testthat::test_that("adapters keep the local seed, frozen adoption, outer resamp
 
   # Outer resamples refit the whole calibrated adapter workflow per analysis set.
   model <- calibrated_workflow(adapter_base(adapter_glm(), d$train), "truth", seed = 42)
-  if (requireNamespace("tune", quietly = TRUE) && requireNamespace("yardstick", quietly = TRUE)) {
-    outer <- withr::with_seed(3, rsample::vfold_cv(d$train, v = 2))
-    run <- function(workflow) tune::collect_predictions(tune::fit_resamples(workflow, outer,
-      metrics = yardstick::metric_set(yardstick::mn_log_loss), control = tune::control_resamples(save_pred = TRUE)))
-    testthat::expect_equal(run(model), run(calibrated_workflow(native, "truth", seed = 42)))
-  }
 
   # The saved fit carries its callbacks and fitted states.
   fit <- generics::fit(model, d$train)
   restored <- unserialize(serialize(fit, NULL))
   testthat::expect_identical(predict(restored, d$new, type = "prob"), predict(fit, d$new, type = "prob"))
   testthat::expect_identical(venn_abers_details(restored, d$new), venn_abers_details(fit, d$new))
+
+  skip_if_no_packages("tune", "yardstick")
+  outer <- withr::with_seed(3, rsample::vfold_cv(d$train, v = 2))
+  run <- function(workflow) tune::collect_predictions(tune::fit_resamples(workflow, outer,
+    metrics = yardstick::metric_set(yardstick::mn_log_loss), control = tune::control_resamples(save_pred = TRUE)))
+  testthat::expect_equal(run(model), run(calibrated_workflow(native, "truth", seed = 42)))
 })

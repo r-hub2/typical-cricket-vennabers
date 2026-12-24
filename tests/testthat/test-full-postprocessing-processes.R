@@ -1,5 +1,5 @@
 testthat::test_that("all 80 fixed compositions preserve calibration and survive native evaluation and RDS", {
-  for (pkg in c("tailor", "probably", "recipes", "tune", "yardstick", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "tune", "yardstick", "nnet")
   example <- new.env()
   sys.source(system.file("examples", "full-postprocessing.R", package = "vennabers"), example)
   testthat::expect_length(example$cases, 80L)
@@ -139,12 +139,11 @@ testthat::test_that("all 80 fixed compositions preserve calibration and survive 
     r$expected <- snapshot(r$fit, r$new, r$schema)
     r
   })
-  saved <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
+  saved <- tempfile(fileext = ".rds")
+  on.exit(unlink(saved), add = TRUE)
   saveRDS(records, saved)
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers); loadNamespace('workflows')",
+  run_vennabers_process(c(
+    "loadNamespace('workflows')",
     "guard <- function(...) stop('Unexpected learning or planning')",
     "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
     "registerS3method('fit', 'tailor', guard, envir=asNamespace('generics'))",
@@ -154,7 +153,5 @@ testthat::test_that("all 80 fixed compositions preserve calibration and survive 
     paste0("snapshot <- ", paste(deparse(snapshot), collapse = "\n")),
     paste0("records <- readRDS(", deparse(saved), ")"),
     "for (r in records) stopifnot(identical(r$expected, snapshot(r$fit, r$new, r$schema)))"
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(readLines(log), collapse = "\n"))
+  ))
 })

@@ -1,5 +1,5 @@
 testthat::test_that("pair-local plans reject invalid bindings and class occupancy before learning", {
-  for (pkg in c("workflows", "rsample", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:180), truth = factor(rep(c("a", "b", "c"), 60)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -13,11 +13,11 @@ testthat::test_that("pair-local plans reject invalid bindings and class occupanc
   }
   registerS3method("fit", "workflow", guard, envir = asNamespace("generics"))
   on.exit(registerS3method("fit", "workflow", original, envir = asNamespace("generics")), add = TRUE)
-  check <- function(provider, pattern, strategy = "ensemble", kind = "sigmoid") {
+  check <- function(provider, message, strategy = "ensemble", kind = "sigmoid") {
     post <- list(method = kind, strategy = strategy, splits = provider)
     if (kind == "sigmoid") post$sigmoid_input <- "probability"
     testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", classification = "ovo",
-      model_training = "pairwise", splits = va, postprocessing = post), d), pattern)
+      model_training = "pairwise", splits = va, postprocessing = post), d), message, fixed = TRUE)
   }
   # Fail in the last class pair after earlier plans have been validated.
   for (mutation in list(function(x) { x$x[1] <- 99; x }, function(x) x[80:1, ],
@@ -26,13 +26,16 @@ testthat::test_that("pair-local plans reject invalid bindings and class occupanc
     check(function(data) {
       if (identical(levels(data$truth), c("b", "c"))) data <- mutation(data)
       valid(data)
-    }, "pair_3 Inductive1 / ensemble.*binding")
+    }, "pair_3 Inductive1 / ensemble sigmoid B/P plan: Split data binding ")
   }
-  for (bad in list(function(data) valid(d),
-    function(data) list(analysis = 1:40, assessment = 41:80),
-    function(data) rsample::vfold_cv(data, v = 2, repeats = 2),
-    function(data) { p <- valid(data); p$splits[[2]] <- p$splits[[1]]; p })) {
-    check(bad, "pair_1 Inductive1 / ensemble.*B/P plan")
+  unsupported <- "`splits` must supply a simple Cross IID rset with at least two folds"
+  for (case in list(
+    list(function(data) valid(d), "Split data binding "),
+    list(function(data) list(analysis = 1:40, assessment = 41:80), unsupported),
+    list(function(data) rsample::vfold_cv(data, v = 2, repeats = 2), unsupported),
+    list(function(data) { p <- valid(data); p$splits[[2]] <- p$splits[[1]]; p },
+         "Cross assessment folds must partition every local row exactly once."))) {
+    check(case[[1L]], paste0("pair_1 Inductive1 / ensemble sigmoid B/P plan: ", case[[2L]]))
   }
   check(function(data) {
     p <- valid(data)
@@ -40,16 +43,16 @@ testthat::test_that("pair-local plans reject invalid bindings and class occupanc
     p$splits[[2]] <- rsample::make_splits(list(analysis = b, assessment = setdiff(1:80, b)), data)
     p$splits[[1]] <- rsample::make_splits(list(analysis = setdiff(1:80, b), assessment = b), data)
     p
-  }, "pair_1 Inductive1 / one.*B .*all model classes")
+  }, "pair_1 Inductive1 / one sigmoid B/P plan: B (40 rows) must contain all model classes: a, b.")
   check(function(data) rsample::make_splits(list(analysis = 3:80, assessment = 1:2), data),
-    "pair_1 Inductive1 / Holdout1.*P has 2 rows.*at least 3", "holdout", "tailor_logistic")
+    "pair_1 Inductive1 / Holdout1 tailor_logistic B/P plan: P has 2 rows; requires at least 3", "holdout", "tailor_logistic")
   check(function(data) rsample::make_splits(list(analysis = 2:80, assessment = 1L), data),
-    "pair_1 Inductive1 / Holdout1.*P .*all model classes", "holdout")
-  check(valid, "pair_1 tailor_multinomial B/P plan.*tailor_logistic", kind = "tailor_multinomial")
+    "pair_1 Inductive1 / Holdout1 sigmoid B/P plan: P (1 rows) must contain all model classes: a, b.", "holdout")
+  check(valid, "pair_1 tailor_multinomial B/P plan: 2 model classes require explicitly selecting tailor_logistic.", kind = "tailor_multinomial")
 })
 
 testthat::test_that("pairwise complete paths preserve RNG and actual fit and prediction costs", {
-  for (pkg in c("workflows", "rsample", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:240), truth = factor(rep(c("a", "b", "c", "a"), 60)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -133,7 +136,7 @@ testthat::test_that("pairwise complete paths preserve RNG and actual fit and pre
 })
 
 testthat::test_that("pair-local B P C boundaries survive role and foreign-class mutations", {
-  for (pkg in c("workflows", "recipes", "rsample", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:180), truth = factor(rep(c("a", "b", "c"), 60)))
   base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ x, d) |> recipes::step_normalize(x)) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -183,7 +186,7 @@ testthat::test_that("pair-local B P C boundaries survive role and foreign-class 
 })
 
 testthat::test_that("incomplete or failed class pairs never yield a global prediction", {
-  for (pkg in c("workflows", "rsample", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:240), truth = factor(rep(c("a", "b", "c", "a"), 60)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -202,18 +205,22 @@ testthat::test_that("incomplete or failed class pairs never yield a global predi
     fit <- generics::fit(spec, d)
     original <- workflows::extract_fit_parsnip(fit)
     bad <- original; bad$fit$pair_models[[2]] <- NULL
-    testthat::expect_error(predict(bad, d, type = "prob"), "Pair/class mapping")
+    testthat::expect_error(predict(bad, d, type = "prob"),
+      "Pair/class mapping does not match the fitted global class order.", fixed = TRUE)
     bad <- original; bad$fit$pair_models[[2]]$models[1] <- list(NULL)
-    testthat::expect_error(predict(bad, d, type = "prob"), "pair_2 Fold1.*identity")
+    testthat::expect_error(predict(bad, d, type = "prob"),
+      "pair_2 Fold1 model/pair identity does not match the fitted mapping.", fixed = TRUE)
     bad <- original
     if (strategy == "ensemble") {
       bad$fit$pair_models[[2]]$models[[1]]$models[[2]] <- bad$fit$pair_models[[1]]$models[[1]]$models[[2]]
-      testthat::expect_error(predict(bad, d, type = "prob"), "pair_2 Fold1 / Fold2.*identity")
+      testthat::expect_error(predict(bad, d, type = "prob"),
+        "pair_2 Fold1 / Fold2 model/pair identity does not match the fitted mapping.", fixed = TRUE)
       bad <- original; bad$fit$pair_models[[2]]$models[[1]]$models[[2]] <- NULL
-      testthat::expect_error(predict(bad, d, type = "prob"), "pair_2 Fold1.*incomplete")
+      testthat::expect_error(predict(bad, d, type = "prob"), "pair_2 Fold1 incomplete inner ensemble.", fixed = TRUE)
     } else {
       bad$fit$pair_models[[2]]$models[[1]] <- bad$fit$pair_models[[1]]$models[[1]]
-      testthat::expect_error(predict(bad, d, type = "prob"), "pair_2 Fold1.*identity")
+      testthat::expect_error(predict(bad, d, type = "prob"),
+        "pair_2 Fold1 model/pair identity does not match the fitted mapping.", fixed = TRUE)
     }
     calls <- 0L
     target <- if (strategy == "ensemble") 6L else 3L
@@ -226,7 +233,7 @@ testthat::test_that("incomplete or failed class pairs never yield a global predi
       original_fit(object, data, ...)
     }
     registerS3method("fit", "workflow", failed, envir = asNamespace("generics"))
-    testthat::expect_error(generics::fit(spec, d), paste0("pair_2 Fold1 / ", inner, ".*injected B failure"))
+    testthat::expect_error(generics::fit(spec, d), paste0("^pair_2 Fold1 / ", inner, " .*: injected B failure$"))
     registerS3method("fit", "workflow", original_fit, envir = asNamespace("generics"))
     calls <- 0L; broken <- FALSE
     reordered <- function(object, new_data, type = NULL, ...) {
@@ -241,7 +248,8 @@ testthat::test_that("incomplete or failed class pairs never yield a global predi
     registerS3method("predict", "workflow", reordered, envir = asNamespace("stats"))
     testthat::expect_identical(predict(fit, d, type = "prob"), expected)
     calls <- 0L; broken <- TRUE
-    testthat::expect_error(predict(fit, d, type = "prob"), paste0("pair_2 Fold1.*", if (strategy == "ensemble") inner else "", ".*injected prediction failure"))
+    testthat::expect_error(predict(fit, d, type = "prob"), paste0("^pair_2 Fold1 base workflow .*", if (strategy == "ensemble") paste0(" / ", inner, " "),
+      ".*injected prediction failure$"))
     registerS3method("predict", "workflow", original_predict, envir = asNamespace("stats"))
   }
 })

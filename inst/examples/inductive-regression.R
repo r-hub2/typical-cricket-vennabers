@@ -1,7 +1,7 @@
 # After installation: source(system.file("examples", "inductive-regression.R",
 #                                       package = "vennabers"))
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 # Independent IID observations; roles are fixed before examining their outcomes.
 set.seed(20260907)

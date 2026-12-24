@@ -66,7 +66,7 @@ plot.vennabers_fit <- function(x, which = "map", loss = x$loss, ...) {
 
 .stop_stored_map <- function() {
   stop("`x` has no stored calibration map (`knots`, `lower`, `upper`); ",
-       "refit it with vennabers 1.0.0.", call. = FALSE)
+       "refit it with vennabers 1.0.0 or later.", call. = FALSE)
 }
 
 .validate_stored_map <- function(calibrator) {
@@ -184,19 +184,15 @@ plot.vennabers_fit <- function(x, which = "map", loss = x$loss, ...) {
 # widths of the same tables. Returns the stacked tables invisibly whatever
 # `which` holds.
 .plot_fit_panels <- function(tables, titles, which, family, ...) {
-  rows <- ceiling(sqrt(length(tables)))
-  columns <- ceiling(length(tables) / rows)
-  if (length(tables) * length(which) > 1L) {
-    old <- graphics::par(mfrow = c(rows * length(which), columns))
-    on.exit(graphics::par(old))
-  }
-  for (start in seq(1L, length(tables), by = columns)) {
-    row <- start:min(start + columns - 1L, length(tables))
-    for (diagram in which) {
-      for (i in row) .plot_fit_diagram(tables[[i]], titles[i], diagram, family, ...)
-      if (diagram != which[length(which)]) for (i in seq_len(columns - length(row))) graphics::plot.new()
+  .with_panel_grid(length(tables), diagrams = length(which), draw = function(columns) {
+    for (start in seq(1L, length(tables), by = columns)) {
+      row <- start:min(start + columns - 1L, length(tables))
+      for (diagram in which) {
+        for (i in row) .plot_fit_diagram(tables[[i]], titles[i], diagram, family, ...)
+        if (diagram != which[length(which)]) for (i in seq_len(columns - length(row))) graphics::plot.new()
+      }
     }
-  }
+  })
   table <- do.call(rbind, tables)
   rownames(table) <- NULL
   invisible(table)

@@ -23,7 +23,7 @@ corp_plot <- function(truth, probability, band = "consistency", level = 0.9,
   draw <- function() {
     .corp_panels(truth, probability, "CORP reliability", function(truth, probability, main, class) {
       table <- .corp_table(truth, probability, controls, class)
-      .corp_draw(table, utils::modifyList(list(main = main), list(...)))
+      .corp_draw(table, list(main = main), ...)
       table
     })
   }
@@ -78,14 +78,10 @@ corp_decomposition_plot <- function(truth, probability, ...) {
 .corp_panels <- function(truth, probability, title, panel) {
   if (!is.factor(truth)) return(invisible(panel(truth, probability, title, NULL)))
   classes <- levels(truth)
-  old <- graphics::par(no.readonly = TRUE)
-  on.exit(graphics::par(old))
-  rows <- ceiling(sqrt(length(classes)))
-  graphics::par(mfrow = c(rows, ceiling(length(classes) / rows)))
-  tables <- lapply(classes, function(class) {
+  tables <- .with_panel_grid(length(classes), function(columns) lapply(classes, function(class) {
     table <- panel(truth == class, probability[, class], paste0("CORP: ", class), class)
     data.frame(class = factor(rep(class, nrow(table)), levels = classes), table)
-  })
+  }))
   invisible(do.call(rbind, tables))
 }
 
@@ -162,8 +158,10 @@ corp_decomposition_plot <- function(truth, probability, ...) {
   stats::approx(x, limit, xout = x)$y
 }
 
-.corp_draw <- function(table, graphical) {
-  options <- utils::modifyList(list(
+# `panel.first` is a formal so that it stays unevaluated until plot() has set
+# up the region; list(...) would draw it on the previous plot.
+.corp_draw <- function(table, defaults, ..., panel.first = NULL) {
+  options <- utils::modifyList(c(defaults, list(
     type = "s",
     xlim = c(0, 1),
     ylim = c(0, 1),
@@ -171,19 +169,21 @@ corp_decomposition_plot <- function(truth, probability, ...) {
     yaxs = "i",
     xlab = "Predicted probability",
     ylab = "Conditional event probability"
-  ), graphical)
+  )), list(...))
   options$x <- table$probability
   options$y <- table$estimate
   band <- table[!is.na(table$band_lower) & !is.na(table$band_upper), ]
   fill <- grDevices::adjustcolor("grey50", alpha.f = .35)
-  # The band goes under the step: panel.first draws it once the plot region
-  # is set up.
-  if (nrow(band) > 0L && is.null(options$panel.first)) {
-    options$panel.first <- as.call(list(quote(graphics::polygon),
-                                        c(band$probability, rev(band$probability)),
-                                        c(band$band_lower, rev(band$band_upper)),
-                                        col = fill, border = NA))
+  # Drawn under the step: first the caller's panel.first, then the band. An
+  # unquoted panel.first draws when is.call() forces it, a quoted one in eval().
+  underlay <- function() {
+    if (is.call(panel.first)) eval(panel.first)
+    if (nrow(band) > 0L) {
+      graphics::polygon(c(band$probability, rev(band$probability)),
+                        c(band$band_lower, rev(band$band_upper)), col = fill, border = NA)
+    }
   }
+  options$panel.first <- quote(underlay())
   do.call(graphics::plot, options)
   graphics::abline(a = 0, b = 1, lty = 2)
   if (nrow(band) > 0L) {
@@ -195,21 +195,6 @@ corp_decomposition_plot <- function(truth, probability, ...) {
     }
     graphics::legend("topleft", label, fill = fill, border = NA, bty = "n")
   }
-}
-
-# Evaluates `code` after set.seed(seed) and restores the caller's random
-# state on exit, also its absence, as withr::with_seed() does. The RNG kind
-# stays as it is.
-.with_seed <- function(seed, code) {
-  env <- globalenv()
-  if (exists(".Random.seed", envir = env, inherits = FALSE)) {
-    state <- get(".Random.seed", envir = env, inherits = FALSE)
-    on.exit(assign(".Random.seed", state, envir = env))
-  } else {
-    on.exit(if (exists(".Random.seed", envir = env, inherits = FALSE)) rm(".Random.seed", envir = env))
-  }
-  set.seed(seed)
-  code
 }
 
 # The CORP decomposition of the binary Brier score into miscalibration (MCB),

@@ -1,8 +1,8 @@
-testthat::test_that("matched-last-fit", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
-packages <- c("tune", "yardstick", "rsample", "workflows", "recipes", "nnet")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
+
+testthat::test_that("matched-last-fit", {
+  skip_if_no_integration("nnet", "tune", "yardstick")
   for (path in c("binary", "ovo", "ovr", "regression")) for (method in c("inductive", "cross")) {
     regression <- path == "regression"
     raw <- data.frame(x = sin(1:120), truth = if (regression) cos(1:120) else
@@ -77,7 +77,6 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
     stopifnot(identical(venn_abers_details(fit, held), venn_abers_details(other, held)),
       identical(state$calibration, workflows::extract_fit_engine(other)$calibration))
   }
-}
 
   testthat::expect_true(TRUE)
 })

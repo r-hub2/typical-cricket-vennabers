@@ -25,17 +25,13 @@ calibration_plot <- function(truth, probability, bins = 10, ...) {
   if (is.factor(truth)) {
     probability <- .validate_multiclass_input(truth, probability)
     classes <- levels(truth)
-    old <- graphics::par(no.readonly = TRUE)
-    on.exit(graphics::par(old))
-    rows <- ceiling(sqrt(length(classes)))
-    graphics::par(mfrow = c(rows, ceiling(length(classes) / rows)))
-    summaries <- lapply(classes, function(class) {
+    summaries <- .with_panel_grid(length(classes), function(columns) lapply(classes, function(class) {
       options <- utils::modifyList(list(main = paste("Calibration:", class)), list(...))
       summary <- do.call(calibration_plot, c(list(
         truth = truth == class, probability = probability[, class], bins = bins
       ), options))
       data.frame(class = factor(rep(class, nrow(summary)), levels = classes), summary)
-    })
+    }))
     return(invisible(do.call(rbind, summaries)))
   }
   .validate_binary_input(truth, probability)

@@ -1,5 +1,5 @@
 testthat::test_that("regression model grids use local numeric predictions and RMSE", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- data.frame(x = seq(-2, 2, length.out = 80))
   data$truth <- data$x^2 + sin(seq_len(nrow(data))) / 10
   base <- workflows::workflow() |>
@@ -32,7 +32,7 @@ testthat::test_that("regression model grids use local numeric predictions and RM
 })
 
 testthat::test_that("regression moderation grids validate options before fitting", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::linear_reg(engine = "lm"))
   config <- list(strategy = "joint", selection_prop = .5,
@@ -46,32 +46,35 @@ testthat::test_that("regression moderation grids validate options before fitting
     for (bad in bad_values) {
       args$tuning$calibration$grid <- data.frame(moderation = bad)
       testthat::expect_error(do.call(calibrated_workflow, args, quote = TRUE),
-        "m|epsilon|missing")
+        if (is.na(bad)) "`tuning$calibration$grid` cannot contain missing values." else
+          paste0("Calibration grid: `", option, "` must be one "), fixed = TRUE)
     }
     args$tuning$calibration$grid <- data.frame(moderation = if (option == "m") 1 else .5)
     args[[if (option == "m") "epsilon" else "m"]] <- .5
-    testthat::expect_error(do.call(calibrated_workflow, args, quote = TRUE), "only one")
+    testthat::expect_error(do.call(calibrated_workflow, args, quote = TRUE),
+      "Supply only one of `m` and `epsilon`.", fixed = TRUE)
   }
-  testthat::expect_error(calibrated_workflow(base, "truth", m = tune::tune("moderation")), "require.*tuning")
+  testthat::expect_error(calibrated_workflow(base, "truth", m = tune::tune("moderation")),
+    "Calibration tune() placeholders require `tuning$calibration`.", fixed = TRUE)
   testthat::expect_error(calibrated_workflow(base, "truth", m = tune::tune("moderation"),
-    epsilon = tune::tune("other"), tuning = config), "only one")
+    epsilon = tune::tune("other"), tuning = config), "Supply only one of `m` and `epsilon`.", fixed = TRUE)
   for (option in c("loss", "precision", "classification", "event_level")) {
     args <- list(workflow = base, outcome = "truth", m = tune::tune("moderation"), tuning = config)
     args[[option]] <- if (option == "classification") "binary" else
       if (option == "event_level") "first" else tune::tune("classification_option")
-    testthat::expect_error(do.call(calibrated_workflow, args, quote = TRUE), "Regression does not accept")
+    testthat::expect_error(do.call(calibrated_workflow, args, quote = TRUE), "Regression does not accept", fixed = TRUE)
   }
   config$calibration$control <- tune::control_grid(save_pred = FALSE)
   testthat::expect_error(calibrated_workflow(base, "truth", m = tune::tune("moderation"),
-    tuning = config), "save_pred")
+    tuning = config), "`tuning$calibration$control` must be control_grid(save_pred = TRUE).", fixed = TRUE)
   config$calibration$control <- NULL
   config$selection_prop <- NULL
   testthat::expect_error(calibrated_workflow(base, "truth", m = tune::tune("moderation"),
-    tuning = config), "exactly one")
+    tuning = config), "Supply exactly one of `selection_prop` and `selection_split` for calibration selection.", fixed = TRUE)
 })
 
 testthat::test_that("regression grids preserve scales and zero targets with explicit unequal folds", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- data.frame(x = sin(seq_len(80) / 7))
   unit_truth <- 3 * data$x + cos(seq_len(nrow(data)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
@@ -112,7 +115,7 @@ testthat::test_that("regression grids preserve scales and zero targets with expl
 })
 
 testthat::test_that("regression grids reconstruct IVAR/CVAR across strategies and model paths", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- data.frame(x = sin(seq_len(240) / 7))
   data$truth <- data$x^2 + cos(seq_len(nrow(data))) / 5
   base <- workflows::workflow() |>
@@ -178,7 +181,8 @@ testthat::test_that("regression grids reconstruct IVAR/CVAR across strategies an
         candidate_args[[option]] <- options[[option]]
         candidate <- do.call(calibrated_workflow, candidate_args)
       }
-      # Native tune workers use L'Ecuyer-CMRG, including serial workers.
+      # Native tune workers use L'Ecuyer-CMRG; the candidate's seed scope and
+      # fit() both draw under R's default kind, so the caller's kind is moot.
       rebuilt <- withr::with_seed(31, generics::fit(candidate, rsample::analysis(split)),
         .rng_kind = "L'Ecuyer-CMRG")
       assessment <- rsample::assessment(split)
@@ -192,7 +196,7 @@ testthat::test_that("regression grids reconstruct IVAR/CVAR across strategies an
 })
 
 testthat::test_that("moderation grids retain S/F roles and reject locally invalid candidates", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- data.frame(x = sin(seq_len(120) / 7))
   data$truth <- 3 * data$x + cos(seq_len(nrow(data)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
@@ -227,28 +231,28 @@ testthat::test_that("moderation grids retain S/F roles and reject locally invali
       1e-10 + 1e-10 * abs(expected)))
     args$tuning$calibration$grid <- data.frame(moderation = grid[2L])
     testthat::expect_error(generics::fit(do.call(calibrated_workflow, args, quote = TRUE), data),
-      "calibration size")
+      "^No eligible calibration grid candidate: .*Inductive1 calibration size [0-9]+: `m` must be a whole number")
   }
 })
 
 testthat::test_that("regression candidate failures and report errors remain isolated", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   audit <- new.env()
   audit$fits <- list()
-  numeric_fit <- function(x, y, variant) {
+  grid_numeric_fit <- function(x, y, variant) {
     audit$fits[[length(audit$fits) + 1L]] <- list(x = x, y = y, variant = variant)
     if (variant == 1 && nrow(x) < 40) stop("one failed local fold")
     if (variant == 5 && nrow(x) > 70) stop("selected final fit failed")
     list(mean = mean(y), variant = variant)
   }
-  numeric_predict <- function(object, new_data) {
+  grid_numeric_predict <- function(object, new_data) {
     if (object$variant == 2) return(rep(NA_real_, nrow(new_data)))
     if (object$variant == 3) return(rep(object$mean, nrow(new_data) - 1L))
     if (object$variant == 4) return(rep(Inf, nrow(new_data)))
     rep(object$mean, nrow(new_data))
   }
-  register_reference_engine("linear_reg", "regression", "numeric_fit", "numeric_predict", "numeric",
-    engine = "grid_reference", new_model = FALSE)
+  register_reference_engine("linear_reg", "regression", grid_numeric_fit, grid_numeric_predict, "numeric",
+    engine = "grid_reference")
   spec <- parsnip::linear_reg() |>
     parsnip::set_engine("grid_reference", variant = tune::tune("variant"))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |> workflows::add_model(spec)
@@ -278,20 +282,20 @@ testthat::test_that("regression candidate failures and report errors remain isol
   testthat::expect_identical(venn_abers_tuning(repeated)$models$Inductive1$chosen, "model_001")
   config$model$grid <- data.frame(variant = 1L)
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", tuning = config, seed = 8), data),
-    "No eligible model")
+    "No eligible model grid candidate: large: Native predictions are missing", fixed = TRUE)
   config$model$grid <- data.frame(variant = c(5L, 0L))
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", tuning = config, seed = 8), data),
-    "selected final fit failed")
+    "Inductive1 base workflow training: selected final fit failed", fixed = TRUE)
   testthat::expect_equal(sum(vapply(audit$fits, function(f) f$variant == 5 && nrow(f$x) > 70, logical(1))), 1L)
   config$model$grid <- data.frame(variant = 0L)
   config$model$primary_metric <- yardstick::new_numeric_metric(
     function(...) stop("primary unavailable"), direction = "minimize")
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", tuning = config, seed = 8), data),
-    "primary unavailable")
+    "No eligible model grid candidate: small: primary unavailable | large: primary unavailable", fixed = TRUE)
 })
 
 testthat::test_that("regression selection stays inside outer training and survives native evaluation", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   withr::local_seed(9)
   data <- data.frame(x = sin(seq_len(160) / 7))
   data$truth <- 3 * data$x + cos(seq_len(nrow(data)))
@@ -312,21 +316,16 @@ testthat::test_that("regression selection stays inside outer training and surviv
   testthat::expect_equal(venn_abers_tuning(restored)$calibration$candidates,
     venn_abers_tuning(fitted)$calibration$candidates)
   saved <- tempfile(fileext = ".rds")
-  script <- tempfile(fileext = ".R")
-  log <- tempfile(fileext = ".log")
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
+  on.exit(unlink(saved), add = TRUE)
   saveRDS(list(fitted = fitted, data = data, prediction = predict(fitted, data),
     candidates = venn_abers_tuning(fitted)$calibration$candidates), saved)
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers)", paste0("saved <- readRDS(", deparse(saved), ")"),
+  run_vennabers_process(c(
+    paste0("saved <- readRDS(", deparse(saved), ")"),
     'trace("tune_grid", where = asNamespace("tune"), tracer = quote(stop("Unexpected search")), print = FALSE)',
     'trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected fit")), print = FALSE)',
     'stopifnot(identical(predict(saved$fitted, saved$data), saved$prediction),',
     '  identical(venn_abers_tuning(saved$fitted)$calibration$candidates, saved$candidates))'
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(readLines(log), collapse = "\n"))
+  ))
   plan <- withr::with_seed(9, rsample::vfold_cv(data, v = 2, repeats = 2))
   result <- tune::fit_resamples(outer, resamples = plan, metrics = yardstick::metric_set(yardstick::rmse),
     control = tune::control_resamples(save_pred = TRUE, allow_par = FALSE,
@@ -378,11 +377,12 @@ testthat::test_that("regression selection stays inside outer training and surviv
     workflows::add_model(parsnip::linear_reg(engine = "lm"))
   bad <- list(strategy = "two_stage", model = list(method = "grid", grid = data.frame(degree = 1L),
     resamples = rsample::vfold_cv(data, v = 2)))
-  testthat::expect_error(generics::fit(calibrated_workflow(tuned, "truth", tuning = bad, seed = 17), data), "binding")
+  testthat::expect_error(generics::fit(calibrated_workflow(tuned, "truth", tuning = bad, seed = 17), data),
+    "Split data binding does not match the local selected raw data", fixed = TRUE)
 })
 
 testthat::test_that("Grid and Bayes searches exclude S and each fold's held calibration rows", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- withr::with_seed(84, data.frame(x = stats::rnorm(480), truth = stats::rnorm(480)))
   base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ x, data) |>
     recipes::step_normalize(x) |> recipes::step_poly(x, degree = tune::tune("degree"))) |>
@@ -459,7 +459,7 @@ testthat::test_that("Grid and Bayes searches exclude S and each fold's held cali
 })
 
 testthat::test_that("moderation metadata cannot overwrite regression outcome names", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   for (search in c("grid", "bayes")) for (option in c("m", "epsilon")) {
     data <- data.frame(x = sin(seq_len(120) / 7))
     data[[option]] <- 3 * data$x + cos(seq_len(nrow(data)))

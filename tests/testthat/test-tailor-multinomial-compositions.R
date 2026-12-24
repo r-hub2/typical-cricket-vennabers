@@ -25,7 +25,7 @@ multinomial_composition_spec <- function(base, cell, splits = NULL) {
 }
 
 testthat::test_that("16 shared multinomial compositions equal public Tailor workflows, VA cores and cost formulas", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   d <- multinomial_composition_data(); base <- multinomial_composition_base(d); classes <- levels(d$truth)
   predictors <- c("x", "z", "w")
   canonical <- multinomial_canonical_tailor()
@@ -134,7 +134,7 @@ testthat::test_that("16 shared multinomial compositions equal public Tailor work
 })
 
 testthat::test_that("full multinomial compositions learn F from C but keep that source's Q fit", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   d <- multinomial_composition_data(); base <- multinomial_composition_base(d)
   # The first source holds C = 271:360 in both VA methods; under Cross these rows
   # belong to the Q of the other two sources.
@@ -170,8 +170,7 @@ testthat::test_that("full multinomial compositions learn F from C but keep that 
 })
 
 testthat::test_that("16 shared multinomial compositions restore from RDS without learning and replay on outer workers", {
-  for (pkg in c("workflows", "rsample", "tailor", "probably", "recipes", "nnet")) testthat::skip_if_not_installed(pkg)
-  testthat::skip_if_not(worker_replay_available())
+  skip_if_no_integration("tailor", "probably", "nnet", "tune", "yardstick", "future")
   d <- multinomial_composition_data(); base <- multinomial_composition_base(d)
   new <- d[1:7, c("x", "z", "w")]
   snapshot <- function(fit, new, schema) lapply(c("log", "brier"), function(loss) lapply(c(0L, 1L, 7L), function(n) {
@@ -191,15 +190,13 @@ testthat::test_that("16 shared multinomial compositions restore from RDS without
     list(snapshot = snapshot, replay = list(model = model, outer = outer, evaluation = evaluation, new = new),
       expected = lapply(tune::collect_extracts(evaluation)$.extracts, snapshot, new = new, schema = NULL))
   })
-  saved <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
+  saved <- tempfile(fileext = ".rds")
+  on.exit(unlink(saved), add = TRUE)
   saveRDS(records, saved)
   # Guard every restored extract once, then untrace once: the worker replay
   # inside the loop fits by design, so its helper gets no untrace targets.
   guarded <- c(workflows = "fit.workflow", recipes = "prep.recipe", tailor = "fit.tailor")
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers)",
+  output <- run_vennabers_process(c(
     paste0("records <- readRDS(", deparse(saved), ")"),
     sprintf("trace('%s', where = asNamespace('%s'), tracer = quote(stop('Unexpected learning')), print = FALSE)", guarded, names(guarded)),
     "for (s in records) stopifnot(identical(s$expected, lapply(tune::collect_extracts(s$replay$evaluation)$.extracts, s$snapshot, new = s$replay$new, schema = NULL)))",
@@ -208,15 +205,12 @@ testthat::test_that("16 shared multinomial compositions restore from RDS without
     worker_replay(metrics, packages, character()),
     "}",
     "cat('replayed', length(records), 'compositions\\n')"
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  output <- readLines(log)
-  testthat::expect_equal(status, 0L, info = paste(output, collapse = "\n"))
+  ))
   testthat::expect_true("replayed 16 compositions" %in% output)
 })
 
 testthat::test_that("the fixed Tailor multinomial iteration limit fails weakly informative P without fallback", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   # Weak signal: B-trained probabilities on P stay within about 0.26-0.42.
   weak <- function(seed, n) withr::with_seed(seed, {
     truth <- factor(rep(c("a", "b", "c"), length.out = n))
@@ -257,8 +251,8 @@ testthat::test_that("the fixed Tailor multinomial iteration limit fails weakly i
       postprocessing = list(method = "tailor_multinomial", strategy = strategy, splits = pairs[[strategy]]))
     label <- if (strategy == "holdout") "Holdout1" else "weak"
     # No retry, no switch to none and no partial ensemble: converged pairs are discarded.
-    testthat::expect_error(generics::fit(spec, d), paste0("Inductive1 / ", label,
-      " tailor_multinomial \\(B=420, P=180\\).*P multinomial fit did not converge"))
+    testthat::expect_error(generics::fit(spec, d), paste0("^Inductive1 / ", label,
+      " tailor_multinomial \\(B=420, P=180\\): P multinomial fit did not converge"))
     testthat::expect_identical(calls, if (strategy == "holdout") 1L else 3L)
   }
 })

@@ -27,8 +27,11 @@ probability table) and \code{details}: integer \code{row}, character \code{fold}
 new observation and fold; their probability is the fold point, while
 \code{prediction} contains the final aggregate.
 Trainable workflow details also contain character \code{prediction_model} and
-\code{model_source}. The source is the fold ID in matched mode, or \code{"Full1"}
-for every fold in full mode. These are model metadata, separate from original
+\code{model_source}. The source is the fold ID in matched mode, or the
+full-model ID for every fold in full mode: \code{"Full1"}, or the next free
+\code{"Full1.1"}, \code{"Full1.2"}, etc. if a VA fold already uses that name.
+Pairwise fits name the pair ID in matched mode and prefix the full-model ID with
+it (\code{"pair_1/Full1"}). These are model metadata, separate from original
 class identities and the \code{fold} identifying the held-out calibrator;
 \code{venn_abers_decode()} preserves them without decoding them as classes.
 Trainable OvO/OvR details include \code{model_training}.
@@ -44,7 +47,11 @@ Regression returns the native \code{.pred} table as \code{prediction}, and
 \code{aggregate} with \code{row}, \code{lower}, \code{upper}: descriptive
 separate equal-weight means of fold bounds. Trainable regression aggregates also
 contain character \code{prediction_model} and a \code{model_source} list column:
-each row lists all contributing source model IDs (only \code{"Full1"} in full mode).
+each row lists all contributing source model IDs (only the full-model ID in full mode).
+A new row without a base prediction from any one source model has \code{NA} in
+\code{prediction}, in the point and bounds of all its \code{details} rows (for
+pairwise training, those of the affected pair) and in \code{aggregate}; its
+identity columns stay complete.
 Zero/one rows retain these schemas. Frozen regression outputs retain their existing schema.
 }
 \section{Postprocessing diagnostics}{
@@ -55,9 +62,9 @@ inner-fold names and sizes in list-columns. See \link{workflow_postprocessing}
 for the complete record layout and method-specific diagnostics.
 }
 \section{Interpreting bounds}{
-Classification bounds are Venn-Abers probability intervals, not confidence
-intervals. Multiclass details describe binary subproblems, not multiclass
-intervals. Regression bounds concern regularized conditional expectations,
+Classification bounds are Venn-Abers probability bounds, not confidence
+intervals. Multiclass details describe binary subproblems, not the final class
+probabilities. Regression bounds concern regularized conditional expectations,
 not individual outcome coverage; Cross aggregate bounds are descriptive.
 }
 \seealso{

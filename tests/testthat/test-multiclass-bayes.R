@@ -105,21 +105,15 @@ testthat::test_that("shared OvR Bayes calibration keeps matrix scores and saved 
     }
   }
   saved <- tempfile(fileext = ".rds")
-  script <- tempfile(fileext = ".R")
-  log <- tempfile(fileext = ".log")
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
+  on.exit(unlink(saved), add = TRUE)
   expected <- predict(fitted, data[1:3, ], type = "prob")
   saveRDS(list(fit = fitted, new = data[1:3, ], expected = expected), saved)
   testthat::expect_identical(predict(readRDS(saved)$fit, data[1:3, ], type = "prob"), expected)
-  writeLines(c(installed_vennabers_lines(),
-    "library(workflows)",
+  run_vennabers_process(c("library(workflows)",
     paste0("saved <- readRDS(", deparse(saved), ")"),
     "stopifnot(identical(predict(saved$fit, saved$new, type = 'prob'), saved$expected),",
     "  venn_abers_tuning(saved$fit)$calibration$chosen %in%",
-    "  venn_abers_tuning(saved$fit)$calibration$candidates$id)"), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"),
-    c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_identical(status, 0L, info = paste(readLines(log), collapse = "\n"))
+    "  venn_abers_tuning(saved$fit)$calibration$candidates$id)"))
 })
 
 testthat::test_that("two-stage Cross Bayes chooses its full model independently", {
@@ -179,17 +173,17 @@ testthat::test_that("shared Bayes rejects a search with no complete initial matr
     control = tune::control_bayes(seed = 4, save_pred = TRUE))
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth",
     classification = "ovo", tuning = list(strategy = "two_stage", model = search)), data),
-    "Bayes needs at least 2 complete initial model candidates; found 0")
+    "Bayes needs at least 2 complete initial model candidates; found 0", fixed = TRUE)
 })
 
 testthat::test_that("shared Bayes excludes incomplete fold and row candidates", {
   skip_if_no_integration("tune", "dials")
   data <- data.frame(x = seq_len(90), truth = factor(rep(c("a", "b", "c"), 30)))
-  multi_fit <- function(x, y, variant) {
+  incomplete_fit <- function(x, y, variant) {
     if (variant == 1L && nrow(x) < 30L) stop("planned fold failure")
     list(classes = levels(y), variant = variant)
   }
-  multi_prob <- function(object, new_data) {
+  incomplete_prob <- function(object, new_data) {
     raw <- vapply(seq_along(object$classes), function(i)
       exp(i * new_data$x / 100 + i * object$variant / 20), numeric(nrow(new_data)))
     out <- as.data.frame(raw / rowSums(raw))
@@ -198,8 +192,8 @@ testthat::test_that("shared Bayes excludes incomplete fold and row candidates", 
     if (object$variant == 3L && nrow(new_data) < 30L) out <- rbind(out, out[1L, ])
     out
   }
-  register_reference_engine("multinom_reg", "classification", "multi_fit",
-    "multi_prob", "prob", engine = "bayes_reference", new_model = FALSE)
+  register_reference_engine("multinom_reg", "classification", incomplete_fit,
+    incomplete_prob, "prob", engine = "bayes_reference")
   spec <- parsnip::multinom_reg() |>
     parsnip::set_engine("bayes_reference", variant = tune::tune("variant"))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>

@@ -456,7 +456,7 @@ too.</p>
 <span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>  workflows<span class="sc">::</span><span class="fu">add_model</span>(parsnip<span class="sc">::</span><span class="fu">logistic_reg</span>(<span class="at">engine =</span> <span class="st">&quot;glm&quot;</span>))</span>
 <span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a></span>
 <span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>spec <span class="ot">&lt;-</span> <span class="fu">calibrated_workflow</span>(base, <span class="at">outcome =</span> <span class="st">&quot;truth&quot;</span>,</span>
-<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>                            <span class="at">calibration_prop =</span> .<span class="dv">3</span>, <span class="at">seed =</span> <span class="dv">42</span>)</span>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>                            <span class="at">calibration_prop =</span> <span class="fl">.3</span>, <span class="at">seed =</span> <span class="dv">42</span>)</span>
 <span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>fitted <span class="ot">&lt;-</span> generics<span class="sc">::</span><span class="fu">fit</span>(spec, development)</span>
 <span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>probability <span class="ot">&lt;-</span> <span class="fu">predict</span>(fitted, new_data, <span class="at">type =</span> <span class="st">&quot;prob&quot;</span>)</span>
 <span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a><span class="fu">head</span>(probability)</span>
@@ -566,9 +566,12 @@ cannot be combined with explicit <code>calibration_prop</code>,
 <code>model_training = &quot;shared&quot;</code> uses one multiclass model per
 training split; <code>model_training = &quot;pairwise&quot;</code> trains separate
 two-class models and is available only for OvO. Shared OvO does not
-train pairwise models.</p>
+train pairwise models. Start with OvO and consider OvR when many or rare
+classes leave few calibration rows per class pair; see “Choosing
+one-vs-one or one-vs-rest” in
+<code>vignette(&quot;method&quot;, package = &quot;vennabers&quot;)</code>.</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">33</span>)</span>
-<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>iris_split <span class="ot">&lt;-</span> rsample<span class="sc">::</span><span class="fu">initial_split</span>(iris, <span class="at">prop =</span> .<span class="dv">8</span>, <span class="at">strata =</span> Species)</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>iris_split <span class="ot">&lt;-</span> rsample<span class="sc">::</span><span class="fu">initial_split</span>(iris, <span class="at">prop =</span> <span class="fl">.8</span>, <span class="at">strata =</span> Species)</span>
 <span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>iris_dev <span class="ot">&lt;-</span> rsample<span class="sc">::</span><span class="fu">analysis</span>(iris_split)</span>
 <span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>iris_test <span class="ot">&lt;-</span> rsample<span class="sc">::</span><span class="fu">assessment</span>(iris_split)</span>
 <span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>tree <span class="ot">&lt;-</span> workflows<span class="sc">::</span><span class="fu">workflow</span>() <span class="sc">|&gt;</span></span>
@@ -608,8 +611,8 @@ train pairwise models.</p>
 <span id="cb5-39"><a href="#cb5-39" tabindex="-1"></a><span class="co">#&gt; # ℹ 3 more variables: model_training &lt;chr&gt;, prediction_model &lt;chr&gt;,</span></span>
 <span id="cb5-40"><a href="#cb5-40" tabindex="-1"></a><span class="co">#&gt; #   model_source &lt;chr&gt;</span></span></code></pre></div>
 <p>Both paths produce final class probabilities. Diagnostics describe
-binary class pairs or classes against the rest; they are not multiclass
-intervals. Shared Cross uses a common fold plan; pairwise Cross creates
+binary class pairs or classes against the rest; there are no multiclass
+bounds. Shared Cross uses a common fold plan; pairwise Cross creates
 plans within each class pair. A global multiclass plan is not a valid
 pair-specific plan.</p>
 </div>
@@ -622,7 +625,7 @@ pair-specific plan.</p>
 defaults.</p>
 <div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">52</span>)</span>
 <span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>regression <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">x =</span> <span class="fu">rnorm</span>(<span class="dv">240</span>))</span>
-<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>regression<span class="sc">$</span>truth <span class="ot">&lt;-</span> <span class="dv">2</span> <span class="sc">*</span> regression<span class="sc">$</span>x <span class="sc">+</span> <span class="fu">rnorm</span>(<span class="dv">240</span>, <span class="at">sd =</span> .<span class="dv">7</span>)</span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a>regression<span class="sc">$</span>truth <span class="ot">&lt;-</span> <span class="dv">2</span> <span class="sc">*</span> regression<span class="sc">$</span>x <span class="sc">+</span> <span class="fu">rnorm</span>(<span class="dv">240</span>, <span class="at">sd =</span> <span class="fl">.7</span>)</span>
 <span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a>reg_base <span class="ot">&lt;-</span> workflows<span class="sc">::</span><span class="fu">workflow</span>() <span class="sc">|&gt;</span></span>
 <span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a>  workflows<span class="sc">::</span><span class="fu">add_formula</span>(truth <span class="sc">~</span> x) <span class="sc">|&gt;</span></span>
 <span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a>  workflows<span class="sc">::</span><span class="fu">add_model</span>(parsnip<span class="sc">::</span><span class="fu">linear_reg</span>(<span class="at">engine =</span> <span class="st">&quot;lm&quot;</span>))</span>
@@ -690,6 +693,15 @@ prediction path. Give it raw data in the learned format; do not pre-bake
 a recipe or pass an extracted engine. Calibration rows must have been
 excluded from all prior training, preprocessing, postprocessing and
 selection. The package cannot verify that history.</p>
+<p>The default prediction type of a classification fit depends on the
+interface: class for a fitted <code>calibrated_workflow()</code>, as for
+any tidymodels workflow, but probabilities for
+<code>calibrate_workflow()</code>. State <code>type</code> in code that
+may receive either fit:</p>
+<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="fu">names</span>(<span class="fu">predict</span>(fitted, new_data))</span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="co">#&gt; [1] &quot;.pred_class&quot;</span></span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a><span class="fu">names</span>(<span class="fu">predict</span>(frozen, new_data))</span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="co">#&gt; [1] &quot;.pred_yes&quot; &quot;.pred_no&quot;</span></span></code></pre></div>
 <p>Frozen adoption supports binary, OvO/OvR and regression Inductive
 calibration. For a fitted multiclass workflow, choose
 <code>classification = &quot;ovo&quot;</code> or <code>&quot;ovr&quot;</code>; for
@@ -698,12 +710,12 @@ omit classification options. It does not perform Cross calibration,
 full-model transfer or tuning. The result is already fitted and is not
 an input to <code>tune::fit_resamples()</code>.</p>
 <p>Save the complete predictor for later use:</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a>path <span class="ot">&lt;-</span> <span class="fu">tempfile</span>(<span class="at">fileext =</span> <span class="st">&quot;.rds&quot;</span>)</span>
-<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a><span class="fu">saveRDS</span>(frozen, path)</span>
-<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>restored <span class="ot">&lt;-</span> <span class="fu">readRDS</span>(path)</span>
-<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="fu">stopifnot</span>(<span class="fu">identical</span>(<span class="fu">predict</span>(frozen, new_data, <span class="at">type =</span> <span class="st">&quot;prob&quot;</span>),</span>
-<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>                    <span class="fu">predict</span>(restored, new_data, <span class="at">type =</span> <span class="st">&quot;prob&quot;</span>)))</span>
-<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a><span class="fu">unlink</span>(path)</span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a>path <span class="ot">&lt;-</span> <span class="fu">tempfile</span>(<span class="at">fileext =</span> <span class="st">&quot;.rds&quot;</span>)</span>
+<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a><span class="fu">saveRDS</span>(frozen, path)</span>
+<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a>restored <span class="ot">&lt;-</span> <span class="fu">readRDS</span>(path)</span>
+<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a><span class="fu">stopifnot</span>(<span class="fu">identical</span>(<span class="fu">predict</span>(frozen, new_data, <span class="at">type =</span> <span class="st">&quot;prob&quot;</span>),</span>
+<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>                    <span class="fu">predict</span>(restored, new_data, <span class="at">type =</span> <span class="st">&quot;prob&quot;</span>)))</span>
+<span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a><span class="fu">unlink</span>(path)</span></code></pre></div>
 <p>In a new R process, load <code>vennabers</code>,
 <code>workflows</code> and the required engine packages. Pure R engines
 such as this GLM support this round trip; engines holding external
@@ -715,20 +727,20 @@ resources retain their own serialization requirements.</p>
 model training domain is split into B for recipe/engine learning and P
 for postprocessing, with C still reserved for Venn-Abers
 calibration:</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a>sigmoid_fit <span class="ot">&lt;-</span> <span class="fu">calibrated_workflow</span>(base, <span class="st">&quot;truth&quot;</span>, <span class="at">seed =</span> <span class="dv">42</span>,</span>
-<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>  <span class="at">postprocessing =</span> <span class="fu">list</span>(<span class="at">method =</span> <span class="st">&quot;sigmoid&quot;</span>, <span class="at">strategy =</span> <span class="st">&quot;holdout&quot;</span>, <span class="at">prop =</span> .<span class="dv">3</span>,</span>
-<span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a>                        <span class="at">sigmoid_input =</span> <span class="st">&quot;probability&quot;</span>)) <span class="sc">|&gt;</span></span>
-<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a>  generics<span class="sc">::</span><span class="fu">fit</span>(development)</span>
-<span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a><span class="fu">head</span>(<span class="fu">predict</span>(sigmoid_fit, new_data, <span class="at">type =</span> <span class="st">&quot;prob&quot;</span>))</span>
-<span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a><span class="co">#&gt; # A tibble: 6 × 2</span></span>
-<span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a><span class="co">#&gt;   .pred_yes .pred_no</span></span>
-<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a><span class="co">#&gt;       &lt;dbl&gt;    &lt;dbl&gt;</span></span>
-<span id="cb9-9"><a href="#cb9-9" tabindex="-1"></a><span class="co">#&gt; 1     0.111    0.889</span></span>
-<span id="cb9-10"><a href="#cb9-10" tabindex="-1"></a><span class="co">#&gt; 2     0.593    0.407</span></span>
-<span id="cb9-11"><a href="#cb9-11" tabindex="-1"></a><span class="co">#&gt; 3     0.696    0.304</span></span>
-<span id="cb9-12"><a href="#cb9-12" tabindex="-1"></a><span class="co">#&gt; 4     0.167    0.833</span></span>
-<span id="cb9-13"><a href="#cb9-13" tabindex="-1"></a><span class="co">#&gt; 5     0.273    0.727</span></span>
-<span id="cb9-14"><a href="#cb9-14" tabindex="-1"></a><span class="co">#&gt; 6     0.696    0.304</span></span></code></pre></div>
+<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a>sigmoid_fit <span class="ot">&lt;-</span> <span class="fu">calibrated_workflow</span>(base, <span class="st">&quot;truth&quot;</span>, <span class="at">seed =</span> <span class="dv">42</span>,</span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>  <span class="at">postprocessing =</span> <span class="fu">list</span>(<span class="at">method =</span> <span class="st">&quot;sigmoid&quot;</span>, <span class="at">strategy =</span> <span class="st">&quot;holdout&quot;</span>, <span class="at">prop =</span> <span class="fl">.3</span>,</span>
+<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a>                        <span class="at">sigmoid_input =</span> <span class="st">&quot;probability&quot;</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>  generics<span class="sc">::</span><span class="fu">fit</span>(development)</span>
+<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a><span class="fu">head</span>(<span class="fu">predict</span>(sigmoid_fit, new_data, <span class="at">type =</span> <span class="st">&quot;prob&quot;</span>))</span>
+<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a><span class="co">#&gt; # A tibble: 6 × 2</span></span>
+<span id="cb10-7"><a href="#cb10-7" tabindex="-1"></a><span class="co">#&gt;   .pred_yes .pred_no</span></span>
+<span id="cb10-8"><a href="#cb10-8" tabindex="-1"></a><span class="co">#&gt;       &lt;dbl&gt;    &lt;dbl&gt;</span></span>
+<span id="cb10-9"><a href="#cb10-9" tabindex="-1"></a><span class="co">#&gt; 1     0.111    0.889</span></span>
+<span id="cb10-10"><a href="#cb10-10" tabindex="-1"></a><span class="co">#&gt; 2     0.593    0.407</span></span>
+<span id="cb10-11"><a href="#cb10-11" tabindex="-1"></a><span class="co">#&gt; 3     0.696    0.304</span></span>
+<span id="cb10-12"><a href="#cb10-12" tabindex="-1"></a><span class="co">#&gt; 4     0.167    0.833</span></span>
+<span id="cb10-13"><a href="#cb10-13" tabindex="-1"></a><span class="co">#&gt; 5     0.273    0.727</span></span>
+<span id="cb10-14"><a href="#cb10-14" tabindex="-1"></a><span class="co">#&gt; 6     0.696    0.304</span></span></code></pre></div>
 <p>Here <code>prop</code> reserves 30% of the local training domain for
 P, not 30% of the entire development data. Sigmoid supports binary and
 pairwise OvO workflows; <code>sigmoid_input = &quot;glm_link&quot;</code> selects
@@ -738,7 +750,7 @@ pairwise OvO or shared two-class models),
 <code>tailor_multinomial</code> (shared OvO/OvR with at least three
 classes), and <code>tailor_linear</code> or
 <code>isotonic_numeric</code> (regression). Tailor methods need
-<code>tailor</code> and <code>probably</code>; Sigmoid and reference
+<code>tailor</code> and <code>probably</code>; Sigmoid and numeric
 isotonic do not. Tailor’s multinomial P fit has a fixed 100-iteration
 limit and fails the composition if it does not converge; changing the B
 engine’s <code>maxit</code> does not change that limit.</p>
@@ -761,13 +773,13 @@ interface for separately supplied validation data.</p>
 stopping, splits its share from the prepared rows of each local fit. A
 recipe in the base workflow is learned on all of those rows first.
 xgboost is not a vennabers dependency, so this chunk is not run:</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a>spec <span class="ot">&lt;-</span> parsnip<span class="sc">::</span><span class="fu">boost_tree</span>(<span class="at">mode =</span> <span class="st">&quot;classification&quot;</span>, <span class="at">trees =</span> <span class="dv">100</span><span class="dt">L</span>, <span class="at">stop_iter =</span> <span class="dv">10</span><span class="dt">L</span>) <span class="sc">|&gt;</span></span>
-<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>  parsnip<span class="sc">::</span><span class="fu">set_engine</span>(<span class="st">&quot;xgboost&quot;</span>, <span class="at">validation =</span> <span class="fl">0.2</span>)</span>
-<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a>boosted <span class="ot">&lt;-</span> workflows<span class="sc">::</span><span class="fu">workflow</span>() <span class="sc">|&gt;</span></span>
-<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>  workflows<span class="sc">::</span><span class="fu">add_formula</span>(truth <span class="sc">~</span> .) <span class="sc">|&gt;</span></span>
-<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a>  workflows<span class="sc">::</span><span class="fu">add_model</span>(spec)</span>
-<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a>fitted <span class="ot">&lt;-</span> <span class="fu">calibrated_workflow</span>(boosted, <span class="st">&quot;truth&quot;</span>, <span class="at">seed =</span> <span class="dv">42</span>) <span class="sc">|&gt;</span></span>
-<span id="cb10-7"><a href="#cb10-7" tabindex="-1"></a>  generics<span class="sc">::</span><span class="fu">fit</span>(development)</span></code></pre></div>
+<div class="sourceCode" id="cb11"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a>spec <span class="ot">&lt;-</span> parsnip<span class="sc">::</span><span class="fu">boost_tree</span>(<span class="at">mode =</span> <span class="st">&quot;classification&quot;</span>, <span class="at">trees =</span> <span class="dv">100</span><span class="dt">L</span>, <span class="at">stop_iter =</span> <span class="dv">10</span><span class="dt">L</span>) <span class="sc">|&gt;</span></span>
+<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a>  parsnip<span class="sc">::</span><span class="fu">set_engine</span>(<span class="st">&quot;xgboost&quot;</span>, <span class="at">validation =</span> <span class="fl">0.2</span>)</span>
+<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a>boosted <span class="ot">&lt;-</span> workflows<span class="sc">::</span><span class="fu">workflow</span>() <span class="sc">|&gt;</span></span>
+<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a>  workflows<span class="sc">::</span><span class="fu">add_formula</span>(truth <span class="sc">~</span> .) <span class="sc">|&gt;</span></span>
+<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a>  workflows<span class="sc">::</span><span class="fu">add_model</span>(spec)</span>
+<span id="cb11-6"><a href="#cb11-6" tabindex="-1"></a>fitted <span class="ot">&lt;-</span> <span class="fu">calibrated_workflow</span>(boosted, <span class="st">&quot;truth&quot;</span>, <span class="at">seed =</span> <span class="dv">42</span>) <span class="sc">|&gt;</span></span>
+<span id="cb11-7"><a href="#cb11-7" tabindex="-1"></a>  generics<span class="sc">::</span><span class="fu">fit</span>(development)</span></code></pre></div>
 <table>
 <colgroup>
 <col width="20%" />
@@ -791,7 +803,7 @@ never C</td>
 levels</td>
 </tr>
 <tr class="odd">
-<td align="left">Full1</td>
+<td align="left">Full model (<code>Full1</code>)</td>
 <td align="left">All local fit rows (F), or its own B with
 postprocessing</td>
 </tr>

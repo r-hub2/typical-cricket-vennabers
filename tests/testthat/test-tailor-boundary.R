@@ -1,5 +1,5 @@
 testthat::test_that("Tailor configuration remains canonical when added or adopted", {
-  for (pkg in c("workflows", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   for (method in c("logistic", "multinomial", "linear")) {
     numeric <- method == "linear"
     base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
@@ -16,7 +16,7 @@ testthat::test_that("Tailor configuration remains canonical when added or adopte
 })
 
 testthat::test_that("the owned boundary preserves fitted Tailor and adapts prediction batches", {
-  for (pkg in c("workflows", "tailor", "probably", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   for (method in c("logistic", "multinomial", "linear")) {
     classes <- if (method == "linear") NULL else c("z", "a", "b")[seq_len(if (method == "logistic") 2L else 3L)]
     d <- withr::with_seed(123, {
@@ -54,5 +54,6 @@ testthat::test_that("the owned boundary preserves fitted Tailor and adapts predi
     output[c(seq_len(nrow(output)), 1L), , drop = FALSE]
   }, envir = asNamespace("stats"))
   on.exit(registerS3method("predict", "tailor", original, envir = asNamespace("stats")))
-  testthat::expect_error(predict(result$model, new, type = "numeric"), "Tailor output requires one prediction per input row")
+  testthat::expect_error(predict(result$model, new, type = "numeric"),
+    "boundary: Tailor output requires one prediction per input row.", fixed = TRUE)
 })

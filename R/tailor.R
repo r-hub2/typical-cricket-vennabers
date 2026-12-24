@@ -27,9 +27,9 @@
     if (!is.data.frame(prediction) || !identical(names(prediction), ".pred") || nrow(prediction) != nrow(data)) {
       stop("Tailor numeric input requires one .pred value per row.", call. = FALSE)
     }
-    .validate_regression_vector(prediction$.pred, "Tailor numeric input")
+    prediction$.pred <- .validate_base_numeric(prediction$.pred, "Tailor numeric input", row.names(data))
   } else {
-    .validate_base_probabilities(prediction, nrow(data), classes, "Tailor input")
+    prediction <- .validate_base_probabilities(prediction, nrow(data), classes, "Tailor input", row.names(data))
     prediction <- prediction[paste0(".pred_", classes)]
     prediction$.pred_class <- .class_decision(prediction, classes)
     prediction <- prediction[c(".pred_class", paste0(".pred_", classes))]
@@ -68,11 +68,13 @@
   base <- generics::fit(.without_postprocessor(workflow), data)
   prediction <- .tailor_input(base, data_calibration, domain$classes)
   prediction[[domain$outcome]] <- data_calibration[[domain$outcome]]
+  prediction <- prediction[.usable_P(prediction[startsWith(names(prediction), ".pred")], data_calibration, domain,
+                                     paste0("tailor_", method)), , drop = FALSE]
   numeric <- is.null(domain$classes)
   fitted <- generics::fit(post, prediction, outcome = tidyselect::all_of(domain$outcome),
     estimate = tidyselect::all_of(if (numeric) ".pred" else ".pred_class"),
     probabilities = tidyselect::all_of(if (numeric) character() else paste0(".pred_", domain$classes)))
-  info <- .tailor_fit_info(fitted, method, domain$classes, nrow(data_calibration))
+  info <- .tailor_fit_info(fitted, method, domain$classes, nrow(prediction))
   model <- structure(list(workflow = base, tailor = fitted, specification = post,
     method = method, classes = domain$classes, context = context), class = "vennabers_tailor_workflow")
   c(list(model = model), info)
@@ -92,6 +94,11 @@ predict.vennabers_tailor_workflow <- function(object, new_data, type = if (is.nu
   }
   tryCatch({
     prediction <- .tailor_input(object$workflow, new_data, object$classes)
+    # Tailor only sees rows with a base prediction; the others stay NA.
+    usable <- !.missing_rows(prediction)
+    filled <- prediction
+    if (!any(usable)) return(filled[columns])
+    prediction <- prediction[usable, , drop = FALSE]
     # probably expects a matrix, but nnet drops dimensions for one row. Pad
     # only the prediction batch; invoke the base workflow and Tailor once each.
     if (object$method == "multinomial" && nrow(prediction) == 1L) prediction <- prediction[c(1L, 1L), , drop = FALSE]
@@ -99,10 +106,14 @@ predict.vennabers_tailor_workflow <- function(object, new_data, type = if (is.nu
     if (!is.data.frame(result) || nrow(result) != nrow(prediction)) {
       stop("Tailor output requires one prediction per input row.", call. = FALSE)
     }
-    result <- result[seq_len(nrow(new_data)), , drop = FALSE]
+    result <- result[seq_len(sum(usable)), , drop = FALSE]
     if (numeric) .validate_regression_vector(result$.pred, "Tailor numeric output") else
-      .validate_base_probabilities(result[paste0(".pred_", object$classes)], nrow(new_data), object$classes, "Tailor output")
-    result[columns]
+      .validate_base_probabilities(result[paste0(".pred_", object$classes)], sum(usable), object$classes, "Tailor output",
+                                   row.names(new_data)[usable], missing_ok = FALSE)
+    if (all(usable)) return(result[columns])
+    filled <- filled[columns]
+    filled[usable, ] <- result[columns]
+    filled
   }, error = function(e) stop(object$context, ": ", conditionMessage(e), call. = FALSE))
 }
 

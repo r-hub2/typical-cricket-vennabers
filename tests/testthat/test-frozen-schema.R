@@ -1,10 +1,8 @@
-testthat::test_that("frozen-schema", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
-packages <- c("parsnip", "workflows", "hardhat", "rsample", "recipes",
-              "rlang", "tibble", "withr", "generics", "tidyselect")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
+testthat::test_that("an encoded frozen workflow calibrates under its schema", {
+  skip_if_no_integration()
   original <- data.frame(x = sin(1:100), z = cos(1:100),
                          y = factor(rep(c("class", "vaL0001", "vaL0001", "class"), 25),
                                     levels = c("class", "vaL0001")))
@@ -32,12 +30,25 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
   reordered$vaV0003 <- factor(reordered$vaV0003, levels = rev(levels(reordered$vaV0003)))
   stopifnot(identical(calibrate_workflow(frozen, reordered, schema$encoded_outcome, schema = schema)$calibrator,
                       fit$calibrator))
+  # Raw data at prediction time names the encoder, not the fit-time truth rule;
+  # calibration data must also carry the encoded outcome.
+  for (raw in list(function() predict(fit, original[81:100, 1:2]), function() venn_abers_details(fit, original[81:100, 1:2]))) {
+    message <- conditionMessage(tryCatch(raw(), error = identity))
+    assert_conditions(grepl("encoded predictor columns", message), grepl("venn_abers_encode(new_data, schema)", message, fixed = TRUE),
+              !grepl("fit", message))
+  }
+  message <- conditionMessage(tryCatch(calibrate_workflow(frozen, encoded[41:80, 1:2], schema$encoded_outcome, schema = schema),
+                                       error = identity))
+  assert_conditions(grepl("including the encoded outcome", message), grepl("venn_abers_encode(data, schema)", message, fixed = TRUE))
+
+  testthat::expect_true(TRUE)
 })
 
-if (all(vapply(c(packages, "nnet"), requireNamespace, logical(1), quietly = TRUE))) local({
-  error <- function(expr, pattern) {
+testthat::test_that("encoded frozen fits keep outputs, options and state across modes, processes and workers", {
+  skip_if_no_integration("nnet")
+  error <- function(expr, text) {
     e <- tryCatch(force(expr), error = identity)
-    stopifnot(inherits(e, "error"), grepl(pattern, conditionMessage(e)))
+    stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
   }
   close <- function(actual, expected, regression = FALSE) {
     assert_conditions(identical(dim(actual), dim(expected)), length(actual) == length(expected),
@@ -51,7 +62,7 @@ if (all(vapply(c(packages, "nnet"), requireNamespace, logical(1), quietly = TRUE
         venn_abers_details(fit, new, loss = loss))), recursive = FALSE)
     list(native = native, decoded = lapply(native, venn_abers_decode, schema = fit$schema))
   }
-  post_available <- all(vapply(c("tailor", "probably", "mgcv"), requireNamespace, logical(1), quietly = TRUE))
+  post_available <- packages_available("tailor", "probably", "mgcv")
   guards <- list(c("stats", "glm.fit"), c("stats", "lm.fit"), c("nnet", "multinom"),
                  c("workflows", "fit.workflow"), c("recipes", "prep.recipe"))
   if (post_available) guards <- c(guards, list(c("tailor", "fit.tailor"), c("mgcv", "gam")))
@@ -171,29 +182,41 @@ if (all(vapply(c(packages, "nnet"), requireNamespace, logical(1), quietly = TRUE
           foreign <- schema
           names(foreign$columns)[1L] <- foreign$original_columns[1L] <- "another predictor"
           bound <- calibration; attr(bound, "vennabers_schema") <- foreign
-          error(calibrate_workflow(frozen, bound, schema$encoded_outcome, schema = schema), "different schema")
-          error(calibrate_workflow(frozen, calibration, schema$encoded_outcome, schema = foreign), "different schema")
-          error(calibrate_workflow(frozen, calibration, schema$encoded_outcome), "different schema|exactly two")
-          error(calibrate_workflow(frozen, calibration, ".pred_class", schema = schema), "schema")
-          error(calibrate_workflow(frozen, calibration[-1L], schema$encoded_outcome, schema = schema), "encoded columns")
-          error(calibrate_workflow(frozen, calibration[-2L], schema$encoded_outcome, schema = schema), "encoded columns")
-          error(calibrate_workflow(frozen, calibration[0, ], schema$encoded_outcome, schema = schema), "nonempty")
-          for (bad in list(bound, calibration[-2L], original[321:360, ], transform(new, unknown = 1))) {
-            error(predict(fit, bad), "schema|encoded columns")
-            error(venn_abers_details(fit, bad), "schema|encoded columns")
+          error(calibrate_workflow(frozen, bound, schema$encoded_outcome, schema = schema),
+            "Object is bound to a different schema.")
+          error(calibrate_workflow(frozen, calibration, schema$encoded_outcome, schema = foreign),
+            "Object is bound to a different schema.")
+          error(calibrate_workflow(frozen, calibration, schema$encoded_outcome), if (k <= 2L) "Object is bound to a different schema." else
+            "Frozen workflow must retain exactly two classes in the trained outcome order.")
+          error(calibrate_workflow(frozen, calibration, ".pred_class", schema = schema),
+            "Outcome, classification and event_level must agree with `schema`.")
+          error(calibrate_workflow(frozen, calibration[-1L], schema$encoded_outcome, schema = schema),
+            "Data must contain the schema's encoded columns")
+          error(calibrate_workflow(frozen, calibration[-2L], schema$encoded_outcome, schema = schema),
+            "Data must contain the schema's encoded columns")
+          error(calibrate_workflow(frozen, calibration[0, ], schema$encoded_outcome, schema = schema),
+            "Frozen calibration data must be nonempty.")
+          wrong_columns <- "New data must contain the schema's encoded predictor columns and no others"
+          for (case in list(list(bound, "Object is bound to a different schema."), list(calibration[-2L], wrong_columns),
+                            list(original[321:360, ], wrong_columns), list(transform(new, unknown = 1), wrong_columns))) {
+            error(predict(fit, case[[1L]]), case[[2L]])
+            error(venn_abers_details(fit, case[[1L]]), case[[2L]])
           }
-          error(venn_abers_decode(predict(fit, new), foreign), "different schema")
-          error(venn_abers_decode(venn_abers_details(fit, new), foreign), "different schema")
+          error(venn_abers_decode(predict(fit, new), foreign), "Object is bound to a different schema.")
+          error(venn_abers_decode(venn_abers_details(fit, new), foreign), "Object is bound to a different schema.")
           error(calibrate_workflow(frozen, calibration, schema$encoded_outcome, schema = schema,
-                                   classification = if (method == "ovo") "ovr" else "ovo"), "schema")
+                                   classification = if (method == "ovo") "ovr" else "ovo"),
+                                     "Outcome, classification and event_level must agree with `schema`.")
           error(calibrate_workflow(frozen, calibration, schema$encoded_outcome, schema = schema,
-                                   event_level = if (event == "first") "second" else "first"), "schema")
+                                   event_level = if (event == "first") "second" else "first"),
+                                     "Outcome, classification and event_level must agree with `schema`.")
           bad <- calibration
           bad$vaV0003[1L] <- NA
-          error(calibrate_workflow(frozen, bad, schema$encoded_outcome, schema = schema), "nonmissing|finite")
+          error(calibrate_workflow(frozen, bad, schema$encoded_outcome, schema = schema), "Outcome 'vaV0003' must be nonmissing")
           if (k > 1L) {
             bad$vaV0003 <- factor(rep("unknown", nrow(bad)))
-            error(calibrate_workflow(frozen, bad, schema$encoded_outcome, schema = schema), "class order")
+            error(calibrate_workflow(frozen, bad, schema$encoded_outcome, schema = schema),
+              "Encoded outcome must be a factor with class order and ordered status matching the schema")
             bad <- original[221:320, ]; bad$.pred_class <- factor(rep("unknown", 100))
             error(venn_abers_encode(bad, schema), "Unknown outcome classes")
           }
@@ -201,11 +224,11 @@ if (all(vapply(c(packages, "nnet"), requireNamespace, logical(1), quietly = TRUE
       }
     }
   }
-  path <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile(fileext = ".log")
-  on.exit(unlink(c(path, script, log)), add = TRUE)
+  path <- tempfile(fileext = ".rds")
+  on.exit(unlink(path), add = TRUE)
   saveRDS(saved, path)
-  writeLines(c(paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"), "library(vennabers)",
-    paste0("outputs <- ", paste(deparse(outputs), collapse = "\n")),
+  workers <- packages_available("future")
+  run_vennabers_process(c(paste0("outputs <- ", paste(deparse(outputs), collapse = "\n")),
     # The main process and each worker restore the saved fits under the same learning guards.
     paste0("guard <- function() {", paste(vapply(guards, function(g) paste0("trace(", deparse(g[2L]),
       ", where = asNamespace(", deparse(g[1L]), "), tracer = quote(stop('Unexpected learning')), print = FALSE)"), ""),
@@ -214,23 +237,23 @@ if (all(vapply(c(packages, "nnet"), requireNamespace, logical(1), quietly = TRUE
     "guard()",
     paste0("saved <- readRDS(", deparse(path), ")"),
     'for (s in saved) stopifnot(identical(s$expected, outputs(s$fit, s$new)), identical(s$empty, outputs(s$fit, s$new[0, ])), identical(s$single, outputs(s$fit, s$new[1, , drop = FALSE])), identical(s$fit$schema, s$schema), identical(s$fit$parameters, s$parameters))',
-    'if (requireNamespace("future", quietly = TRUE)) {',
-    '  future::plan(future::multisession, workers = 2)',
-    '  jobs <- lapply(saved, function(s) future::future({ suppressMessages(guard()); list(pid = Sys.getpid(), expected = outputs(s$fit, s$new), empty = outputs(s$fit, s$new[0, ]), single = outputs(s$fit, s$new[1, , drop = FALSE])) }, globals = list(s = s, outputs = outputs, guard = guard), packages = "vennabers", seed = NULL))',
-    '  found <- lapply(jobs, future::value)',
-    '  future::plan(future::sequential)',
-    '  pids <- vapply(found, function(x) x$pid, 0L)',
-    '  stopifnot(!any(pids == Sys.getpid()), length(unique(pids)) == 2L)',
-    '  for (i in seq_along(saved)) stopifnot(identical(found[[i]][c("expected", "empty", "single")], saved[[i]][c("expected", "empty", "single")]))',
-    '}'), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  if (status != 0L) stop(paste(readLines(log), collapse = "\n"))
+    if (workers) c('future::plan(future::multisession, workers = 2)',
+      'jobs <- lapply(saved, function(s) future::future({ suppressMessages(guard()); list(pid = Sys.getpid(), expected = outputs(s$fit, s$new), empty = outputs(s$fit, s$new[0, ]), single = outputs(s$fit, s$new[1, , drop = FALSE])) }, globals = list(s = s, outputs = outputs, guard = guard), packages = "vennabers", seed = NULL))',
+      'found <- lapply(jobs, future::value)',
+      'future::plan(future::sequential)',
+      'pids <- vapply(found, function(x) x$pid, 0L)',
+      'stopifnot(!any(pids == Sys.getpid()), length(unique(pids)) == 2L)',
+      'for (i in seq_along(saved)) stopifnot(identical(found[[i]][c("expected", "empty", "single")], saved[[i]][c("expected", "empty", "single")]))')))
+
+  skip_if_no_packages("tailor", "probably", "mgcv", "future")
+  testthat::expect_true(TRUE)
 })
 
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
-  error <- function(expr, pattern) {
+testthat::test_that("a frozen workflow and its calibration rows must carry the same schema", {
+  skip_if_no_integration()
+  error <- function(expr, text) {
     e <- tryCatch(force(expr), error = identity)
-    stopifnot(inherits(e, "error"), grepl(pattern, conditionMessage(e)))
+    stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
   }
   original <- data.frame(x = sin(1:100), z = cos(1:100),
                          y = factor(rep(c("yes", "no", "no", "yes"), 25), levels = c("yes", "no")))
@@ -244,12 +267,14 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
   adopted <- calibrate_workflow(legacy, original[41:80, ], ".pred_class")
   stopifnot(identical(adopted$models[[1L]], legacy), is.null(adopted$schema),
             identical(names(predict(adopted, original[81:100, ])), c(".pred_yes", ".pred_no")))
-  error(calibrate_workflow(legacy, encoded[41:80, ], schema$encoded_outcome, schema = schema), "outcome.*pred_class")
-  error(calibrate_workflow(legacy, original[41:80, ], ".pred_class", schema = schema), "schema")
-  error(predict(adopted, encoded[81:100, ]), "different schema")
+  error(calibrate_workflow(legacy, encoded[41:80, ], schema$encoded_outcome, schema = schema),
+    "Frozen workflow outcome must be '.pred_class'")
+  error(calibrate_workflow(legacy, original[41:80, ], ".pred_class", schema = schema),
+    "Outcome, classification and event_level must agree with `schema`.")
+  error(predict(adopted, encoded[81:100, ]), "Object is bound to a different schema.")
   detached <- encoded; attr(detached, "vennabers_schema") <- NULL
-  error(predict(adopted, detached[81:100, ]), "missing original column.*vaV0002|missing original column.*a b")
-  error(venn_abers_details(adopted, detached[81:100, ]), "missing original column")
+  error(predict(adopted, detached[81:100, ]), "Frozen prediction is missing original column 'a b'.")
+  error(venn_abers_details(adopted, detached[81:100, ]), "Frozen prediction is missing original column 'a b'.")
 
   # Formula fits can lose bindings. Validate every piece of retained metadata,
   # while documenting that matching detached codes cannot establish provenance.
@@ -269,11 +294,16 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
   for (name in c("venn_abers", "venn_abers_regression")) trace(name, where = asNamespace("vennabers"),
     tracer = quote(stop("Unexpected calibration learning")), print = FALSE)
   on.exit(for (name in c("venn_abers", "venn_abers_regression")) untrace(name, where = asNamespace("vennabers")), add = TRUE)
-  for (model in models) error(calibrate_workflow(model, encoded[41:80, ], schema$encoded_outcome, schema = schema), "must agree with.*schema")
-  error(calibrate_workflow(foreign, encoded[41:80, ], schema$encoded_outcome, schema = schema), "different schema")
+  for (model in models) error(calibrate_workflow(model, encoded[41:80, ], schema$encoded_outcome, schema = schema),
+    "Frozen workflow mode, input columns and trained class order must agree with `schema`")
+  error(calibrate_workflow(foreign, encoded[41:80, ], schema$encoded_outcome, schema = schema),
+    "Object is bound to a different schema.")
+
+  testthat::expect_true(TRUE)
 })
 
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
+testthat::test_that("a frozen workflow with a reserved class fails without a raw-response fallback", {
+  skip_if_no_integration()
   # A real legacy GLM whose reserved class breaks the public workflow path.
   # A raw GLM response must never become an automatic product fallback.
   d <- data.frame(x = sin(1:100), y = factor(rep(c("class", "other", "other", "class"), 25)))
@@ -283,11 +313,14 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
   raw <- predict(frozen, d[41:80, "x", drop = FALSE], type = "raw", opts = list(type = "response"))
   stopifnot(length(raw) == 40L, all(is.finite(raw)))
   e <- tryCatch(calibrate_workflow(frozen, d[41:80, ], "y"), error = identity)
-  stopifnot(inherits(e, "error"), grepl("Frozen calibration.*class.*x", conditionMessage(e)),
-            grepl("probability|unique|duplicat", conditionMessage(e)))
+  stopifnot(inherits(e, "error"), startsWith(conditionMessage(e), paste0("Frozen calibration base workflow probability ",
+    "prediction for original classes 'class', 'other' and input columns 'x': ")))
+
+  testthat::expect_true(TRUE)
 })
 
-if (all(vapply(c(packages, "nnet"), requireNamespace, logical(1), quietly = TRUE))) local({
+testthat::test_that("ordered outcomes keep ordered decisions after frozen calibration", {
+  skip_if_no_integration("nnet")
   # An ordered trained outcome keeps ordered decisions, like the original workflow.
   # Calibration factors are matched by level identity, whatever their order or status.
   set.seed(906)
@@ -322,7 +355,6 @@ if (all(vapply(c(packages, "nnet"), requireNamespace, logical(1), quietly = TRUE
       }
     }
   }
-})
 
   testthat::expect_true(TRUE)
 })

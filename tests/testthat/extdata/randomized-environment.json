@@ -1,0 +1,31 @@
+{
+  "seed": 20260906,
+  "commit": "0e7b4bc575ce230134576ba1c76688d46bf99ac7",
+  "module_sha256": "ea7816e8832eef3f0fa129d2bb80dffae4efcb785f37f083fc087136edb720a5",
+  "release_sdist_sha256": "a6bf5383e618ce42d0ecb2335bba0d6b104ecbe979041f10019b57572364bc69",
+  "python": "3.14.6",
+  "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "versions": {
+    "venn-abers": "1.5.4",
+    "numpy": "2.4.6",
+    "scipy": "1.18.1",
+    "pandas": "3.0.5",
+    "scikit-learn": "1.9.0"
+  },
+  "settings": {
+    "classification": true,
+    "precision": null
+  },
+  "reference": "VennAbers().fit(p_cal, y_cal).predict_proba(p_test): p0_p1 as lower and upper, p_prime[:, 1] as regularized_probability",
+  "cases": 100,
+  "calibration_sizes": [
+    1,
+    200
+  ],
+  "new_observations": 25,
+  "generator": "tools/generate-randomized-fixtures.py",
+  "fixture_sha256": {
+    "randomized-calibration.csv": "af79cf949670e23a267448ac007bf1177b0a7c0ec6d358c74c9d8ea075c23531",
+    "randomized-predictions.csv": "f6b04e67ab497be0145ae3c44d466a8e4d5f94c4def657bf96fccfbabe4aea4b"
+  }
+}

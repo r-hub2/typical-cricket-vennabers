@@ -1,4 +1,3 @@
-testthat::test_that("prediction-response", {
 library(vennabers)
 
 # Reject diagnostic requests while still running the real core prediction method.
@@ -7,8 +6,8 @@ predict.response_only <- function(object, ..., type = "response") {
   NextMethod()
 }
 
-packages <- c("parsnip", "workflows", "rsample", "recipes", "withr", "nnet")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
+testthat::test_that("prediction-response", {
+  skip_if_no_integration("nnet")
   for (mode in c("ovo", "ovr", "binary", "regression")) {
     data <- data.frame(x = iris$Sepal.Length, truth = iris$Species)
     spec <- parsnip::multinom_reg() |> parsnip::set_engine("nnet", trace = FALSE)
@@ -53,7 +52,6 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
       }
     }
   }
-}
 
   testthat::expect_true(TRUE)
 })

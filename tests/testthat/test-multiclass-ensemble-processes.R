@@ -1,5 +1,5 @@
 testthat::test_that("multiclass ensembles survive native evaluation and fresh R without learning", {
-  for (pkg in c("tailor", "probably", "recipes", "nnet", "tune", "yardstick")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet", "tune", "yardstick")
   example <- new.env()
   sys.source(system.file("examples", "multiclass-ensemble.R", package = "vennabers"), example)
   snapshot <- function(fit, new, schema) lapply(c("log", "brier"), function(loss) {
@@ -29,14 +29,13 @@ testthat::test_that("multiclass ensembles survive native evaluation and fresh R 
     r
   })
   testthat::expect_length(records, 12L)
-  saved <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
+  saved <- tempfile(fileext = ".rds")
+  on.exit(unlink(saved), add = TRUE)
   # Start with multinomial prediction before any binary pair loads Tailor.
   records <- records[order(vapply(records, function(r) length(r$schema$class_levels) == 2L, logical(1)))]
   saveRDS(records, saved)
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers); loadNamespace('workflows')",
+  run_vennabers_process(c(
+    "loadNamespace('workflows')",
     "guard <- function(...) stop('Unexpected learning')",
     "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
     "registerS3method('fit', 'tailor', guard, envir=asNamespace('generics'))",
@@ -44,7 +43,5 @@ testthat::test_that("multiclass ensembles survive native evaluation and fresh R 
     paste0("snapshot <- ", paste(deparse(snapshot), collapse = "\n")),
     paste0("records <- readRDS(", deparse(saved), ")"),
     "for (r in records) stopifnot(identical(r$expected, snapshot(r$fit, r$new, r$schema)))"
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(readLines(log), collapse = "\n"))
+  ))
 })

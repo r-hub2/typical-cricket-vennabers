@@ -1,16 +1,24 @@
-register_reference_engine <- function(model, mode, fit, predict, type, engine = "reference", new_model = TRUE) {
-  assign(fit, get(fit, envir = parent.frame()), envir = globalenv())
-  assign(predict, get(predict, envir = parent.frame()), envir = globalenv())
-  if (new_model) parsnip::set_new_model(model)
+# Registers `fit` and `predict` as a parsnip engine. parsnip looks an engine's
+# functions up by name, which would need them in the global environment. The
+# engine therefore names rlang::exec() and holds the two functions as arguments.
+# A model that exists already is extended, and an engine registered before is
+# replaced, so a test file can run again in the same session.
+register_reference_engine <- function(model, mode, fit, predict, type, engine = "reference") {
+  if (!model %in% parsnip::get_from_env("models")) parsnip::set_new_model(model)
   parsnip::set_model_mode(model, mode)
   parsnip::set_model_engine(model, mode, engine)
+  for (part in paste0(model, c("_fit", "_predict"))) {
+    known <- parsnip::get_from_env(part)
+    parsnip::set_env_val(part, known[!(known$engine == engine & known$mode == mode), ])
+  }
+  exec <- c(pkg = "rlang", fun = "exec")
   parsnip::set_fit(model, mode, engine,
-    list(interface = "data.frame", protect = c("x", "y"), func = c(fun = fit), defaults = list()))
+    list(interface = "data.frame", protect = c("x", "y"), func = exec, defaults = list(.fn = fit)))
   parsnip::set_encoding(model, mode, engine,
     list(predictor_indicators = "none", compute_intercept = FALSE, remove_intercept = FALSE, allow_sparse_x = FALSE))
   parsnip::set_pred(model, mode, engine, type,
-    list(pre = NULL, post = NULL, func = c(fun = predict),
-      args = list(object = quote(object$fit), new_data = quote(new_data))))
+    list(pre = NULL, post = NULL, func = exec,
+      args = list(.fn = predict, object = quote(object$fit), new_data = quote(new_data))))
 }
 
 pairwise_reference <- function(model = "va_pair_reference") {
@@ -33,7 +41,7 @@ pairwise_reference <- function(model = "va_pair_reference") {
     if (object$bad) p[[1L]] <- NA_real_
     p[rev(seq_along(p))]
   }
-  register_reference_engine(model, "classification", "pair_fit", "pair_prob", "prob")
+  register_reference_engine(model, "classification", pair_fit, pair_prob, "prob")
   spec <- parsnip::new_model_spec(model, args = list(), eng_args = NULL,
     mode = "classification", method = NULL, engine = "reference")
   make_base <- function(data) workflows::workflow() |> workflows::add_recipe(
@@ -61,10 +69,6 @@ pairwise_reference <- function(model = "va_pair_reference") {
        make_base = make_base, pair_data = pair_data, couple = couple)
 }
 
-worker_replay_available <- function() {
-  all(vapply(c("tune", "yardstick", "future", "withr"), requireNamespace, logical(1), quietly = TRUE))
-}
-
 # Fresh-process script lines for a script holding `s$replay` and `s$snapshot`:
 # two multisession workers, each a process other than the script's own, must
 # rebuild the saved outer evaluation (or a sequential run of it) and every state.
@@ -88,23 +92,115 @@ worker_replay <- function(metrics, packages, untraced) c(
   '  identical(tune::collect_metrics(parallel), tune::collect_metrics(reference)))',
   'for (i in seq_along(found)) stopifnot(identical(s$snapshot(found[[i]]$workflow, r$new, r$schema), s$snapshot(expected[[i]], r$new, r$schema)))')
 
-# Skips unless every package calibrated_workflow() requires, plus each additional
-# optional package named in `...` (for example "tune" or "nnet"), is installed. Minimum versions come from the tables the
-# package itself checks (R/registration.R), so a partly available or outdated
-# integration skips instead of failing; a complete environment never skips here.
-skip_if_no_integration <- function(...) {
-  integration <- vennabers:::.integration_versions
-  minimums <- c(integration, vennabers:::.tuning_versions, vennabers:::.tailor_versions)
-  for (package in union(names(integration), c(...))) {
-    testthat::skip_if_not_installed(package, minimum_version = if (package %in% names(minimums)) minimums[[package]])
-  }
+# Minimum version DESCRIPTION Suggests declares for an optional package, or NULL.
+declared_minimum <- function(package) {
+  suggests <- trimws(strsplit(utils::packageDescription("vennabers")$Suggests, ",")[[1L]])
+  entry <- suggests[sub("[[:space:]]*[(].*", "", suggests) == package]
+  if (length(entry) && grepl(">=", entry)) sub(".*>=[[:space:]]*([^)[:space:]]+).*", "\\1", entry)
+}
+
+# Skips unless every named optional package is installed at its declared
+# minimum. A missing or outdated package must skip: an `if` would report a pass
+# and hide it from the "any skip fails" gate in tools/verify.R.
+# "tune" also stands for what it imports and a tuning configuration checks.
+skip_if_no_packages <- function(...) {
+  packages <- c(...)
+  if ("tune" %in% packages) packages <- c(packages, "dials", "yardstick", "tailor")
+  for (package in unique(packages)) testthat::skip_if_not_installed(package, minimum_version = declared_minimum(package))
   invisible(NULL)
 }
 
-# Fresh-process script lines that load the installed vennabers under test (the
-# copy at `root`) with the caller's library paths, failing instead of using
-# any other copy.
-installed_vennabers_lines <- function(root = getNamespaceInfo(asNamespace("vennabers"), "path")) c(
-  paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-  "library(vennabers)",
-  paste0("stopifnot(normalizePath(find.package('vennabers')) == normalizePath(", deparse(root), "))"))
+# As skip_if_no_packages(), for every package calibrated_workflow() requires
+# plus those named in `...` (for example "tune" or "nnet").
+skip_if_no_integration <- function(...) {
+  skip_if_no_packages(names(vennabers:::.integration_versions), ...)
+}
+
+# For a test that still checks something useful without some optional packages.
+# It must end with the matching skip, so that the reduced run is recorded.
+packages_available <- function(...) {
+  tryCatch({ skip_if_no_packages(...); TRUE }, skip = function(condition) FALSE)
+}
+
+# Library holding the vennabers under test. An installed copy (R CMD check,
+# tools/verify.R) is used where it lies. A source tree loaded by
+# devtools::test() is installed once per source state into a session library:
+# fresh processes then test the source, never another installed copy.
+vennabers_test_library <- function() {
+  root <- normalizePath(getNamespaceInfo(asNamespace("vennabers"), "path"), winslash = "/")
+  if (file.exists(file.path(root, "Meta", "package.rds"))) return(dirname(root))
+  files <- c(file.path(root, c("DESCRIPTION", "NAMESPACE")), list.files(file.path(root, c("R", "inst", "src", "data")),
+    recursive = TRUE, full.names = TRUE, all.files = TRUE))
+  source_hash <- tools::md5sum(bytes = charToRaw(paste(files, tools::md5sum(files), collapse = "\n")))
+  test_library <- file.path(tempdir(), paste0("vennabers-under-test-", source_hash))
+  if (!dir.exists(test_library)) {
+    staging <- tempfile("vennabers-install-")
+    log <- tempfile(fileext = ".log")
+    on.exit(unlink(c(staging, log), recursive = TRUE), add = TRUE)
+    dir.create(staging)
+    status <- system2(file.path(R.home("bin"), "R"), c("CMD", "INSTALL", "--no-docs",
+      paste0("--library=", shQuote(staging)), shQuote(root)), stdout = log, stderr = log)
+    if (status != 0L || !file.rename(staging, test_library)) {
+      stop("Could not install the vennabers source at ", root, " for fresh-process tests:\n",
+        paste(readLines(log), collapse = "\n"), call. = FALSE)
+    }
+  }
+  normalizePath(test_library, winslash = "/")
+}
+
+# Runs `code` in a fresh `Rscript --vanilla` that puts vennabers_test_library()
+# ahead of `libraries`, stops unless vennabers resolves to the copy under test
+# there, and attaches it unless `attach = FALSE`. Future multisession workers
+# inherit these library paths. `args` reach commandArgs(TRUE). Expects exit
+# status 0, reporting `info` and the process output otherwise; returns the
+# output lines invisibly.
+run_vennabers_process <- function(code, args = character(), libraries = .libPaths(), attach = TRUE, info = NULL) {
+  test_library <- vennabers_test_library()
+  version <- format(packageVersion("vennabers", lib.loc = test_library))
+  script <- tempfile(fileext = ".R"); log <- tempfile(fileext = ".log")
+  on.exit(unlink(c(script, log)), add = TRUE)
+  writeLines(c(
+    paste0(".libPaths(", paste(deparse(unique(c(test_library, libraries))), collapse = ""), ")"),
+    "found <- normalizePath(dirname(find.package('vennabers')), winslash = '/')",
+    paste0("if (!identical(found, ", deparse(test_library), ") ||"),
+    paste0("    !identical(format(packageVersion('vennabers')), ", deparse(version), ")) {"),
+    "  stop('Fresh process would load vennabers ', packageVersion('vennabers'), ' from ', found,",
+    paste0("    ', not the copy under test: ', ", deparse(version), ", ' in ', ", deparse(test_library),
+      ", call. = FALSE)"),
+    "}",
+    "rm(found)",
+    if (attach) "library(vennabers)",
+    code), script)
+  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script), shQuote(args)),
+    stdout = log, stderr = log)
+  output <- readLines(log)
+  testthat::expect(identical(status, 0L), paste(c(info[nzchar(info)], paste("Fresh process exited with status", status),
+    output), collapse = "\n"))
+  invisible(output)
+}
+
+# Environment of an example shipped in inst/examples. Running one can take many
+# seconds, so the blocks of a test file share a single run of it.
+shipped_example <- local({
+  loaded <- list()
+  function(file) {
+    if (is.null(loaded[[file]])) {
+      example <- new.env()
+      sys.source(system.file("examples", file, package = "vennabers"), example)
+      loaded[[file]] <<- example
+    }
+    loaded[[file]]
+  }
+})
+
+# The condition that must reject each corruption of an outer result, for the
+# audits of native and of schema-encoded predictions. They repeat the conditions
+# written in calibrated-resampling.R and check-encoded-evaluation.R in inst/examples.
+outer_audit_rejection <- c(
+  missing = "nrow(actual) == nrow(expected)", duplicate = "!anyDuplicated(actual)",
+  config = "identical(actual, expected)", metric = "nrow(actual) == nrow(expected)",
+  `repeat` = "identical(actual, expected)", truth = "identical(p$truth, truth)")
+encoded_audit_rejection <- c(
+  missing = "nrow(actual) == nrow(expected)", duplicate = "!anyDuplicated(actual)",
+  config = "nrow(merge(actual, expected, by = names(expected))) == nrow(expected)",
+  metric = "nrow(metrics) == 2L * nrow(outer)", truth = "!anyNA(decoded$truth)")

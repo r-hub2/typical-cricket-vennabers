@@ -1,5 +1,5 @@
 # Installed example: optional integration; failures propagate when available.
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 packages <- c("parsnip", "workflows", "recipes", "rsample", "hardhat", "generics",
               "rlang", "tibble", "tidyselect", "withr")
 if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
@@ -66,7 +66,7 @@ if (all(vapply(c(packages, "nnet"), requireNamespace, logical(1), quietly = TRUE
     stopifnot(identical(p, details$prediction), nrow(cls) == nrow(assessment),
               length(state$models) == 5L, setequal(details$details$fold, names(state$models)))
     # Each diagnostic row is a binary fold result: aggregate across folds first,
-    # then couple OvO pairs or normalize OvR classes. No multiclass intervals.
+    # then couple OvO pairs or normalize OvR classes. No multiclass bounds.
     print(head(details$details))
     matrix_p <- as.matrix(p)
     colnames(matrix_p) <- state$class_levels

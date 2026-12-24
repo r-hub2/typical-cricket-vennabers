@@ -1,5 +1,5 @@
 testthat::test_that("independent Inductive sizes resolve sklearn rounding on the local domain", {
-  skip_if_no_integration()
+  skip_if_no_integration("nnet")
   d <- data.frame(x = sin(1:100), truth = factor(rep(c("yes", "no", "no", "yes"), 25)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -153,22 +153,27 @@ testthat::test_that("default calls, saved fits and older fits without U keep the
 })
 
 testthat::test_that("invalid sizes and conflicts fail with the domain and both sizes", {
-  skip_if_no_integration()
+  skip_if_no_integration("nnet")
   d <- data.frame(x = sin(1:100), truth = factor(rep(c("yes", "no", "no", "yes"), 25)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
   for (size in list(0, -1, 1.5, 1 + 1e-9, Inf, NA_real_, TRUE, "10", numeric(), c(.1, .2), matrix(.5))) {
-    testthat::expect_error(calibrated_workflow(base, "truth", training_size = size), "`training_size` must be NULL")
-    testthat::expect_error(calibrated_workflow(base, "truth", calibration_size = size), "`calibration_size` must be NULL")
+    testthat::expect_error(calibrated_workflow(base, "truth", training_size = size), "`training_size` must be NULL", fixed = TRUE)
+    testthat::expect_error(calibrated_workflow(base, "truth", calibration_size = size),
+      "`calibration_size` must be NULL", fixed = TRUE)
   }
-  testthat::expect_error(calibrated_workflow(base, "truth", training_size = quote(tune())), "cannot be tuned")
-  testthat::expect_error(calibrated_workflow(base, "truth", calibration_size = quote(tune("c"))), "cannot be tuned")
-  testthat::expect_error(calibrated_workflow(base, "truth", training_size = .7, calibration_size = .4), "sum to more than 1")
-  testthat::expect_error(calibrated_workflow(base, "truth", method = "cross", training_size = .5), "method = 'inductive'")
-  testthat::expect_error(calibrated_workflow(base, "truth", calibration_prop = .2, calibration_size = .2), "not both")
+  testthat::expect_error(calibrated_workflow(base, "truth", training_size = quote(tune())), "cannot be tuned", fixed = TRUE)
+  testthat::expect_error(calibrated_workflow(base, "truth", calibration_size = quote(tune("c"))), "cannot be tuned", fixed = TRUE)
+  testthat::expect_error(calibrated_workflow(base, "truth", training_size = .7, calibration_size = .4),
+    "sum to more than 1", fixed = TRUE)
+  testthat::expect_error(calibrated_workflow(base, "truth", method = "cross", training_size = .5),
+    "method = 'inductive'", fixed = TRUE)
+  testthat::expect_error(calibrated_workflow(base, "truth", calibration_prop = .2, calibration_size = .2),
+    "Supply either `calibration_prop` or `training_size`/`calibration_size`, not both.", fixed = TRUE)
   testthat::expect_error(calibrated_workflow(base, "truth", training_size = .5,
-    splits = function(data) rsample::initial_split(data)), "partition all rows")
-  testthat::expect_error(calibrated_workflow(base, "truth", training_size = .5, training = 1), "training")
+    splits = function(data) rsample::initial_split(data)), "partition all rows", fixed = TRUE)
+  testthat::expect_error(calibrated_workflow(base, "truth", training_size = .5, training = 1),
+    "`...` must be empty; unsupported argument: training.", fixed = TRUE)
 
   fails <- function(text, ...) testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", seed = 1, ...), d), text, fixed = TRUE)
   fails("`training_size` = 150 (150 rows) request 150 rows, but only the 100 local rows are available.", training_size = 150)
@@ -184,7 +189,8 @@ testthat::test_that("invalid sizes and conflicts fail with the domain and both s
   multi <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::multinom_reg(engine = "nnet"))
   testthat::expect_error(generics::fit(calibrated_workflow(multi, "truth", classification = "ovr", seed = 1,
-    training_size = 20, calibration_size = 2), three), "class")
+    training_size = 20, calibration_size = 2), three),
+      "Every class in `truth` must be observed in the calibration set", fixed = TRUE)
 })
 
 testthat::test_that("pairwise sizes resolve on each local pair with U per pair and Full1 on all pair rows", {
@@ -240,12 +246,12 @@ testthat::test_that("pairwise sizes resolve on each local pair with U per pair a
     local$truth <- factor(local$truth, levels = pair)
     rsample::initial_split(local)
   })
-  testthat::expect_error(pairwise(training_size = .5, splits = pair_plans), "partition all rows")
+  testthat::expect_error(pairwise(training_size = .5, splits = pair_plans), "partition all rows", fixed = TRUE)
   testthat::expect_error(pairwise(calibration_size = 10, splits = function(local) rsample::initial_split(local)),
-    "partition all rows")
+    "partition all rows", fixed = TRUE)
   prepared <- local_calibration_splits(list(rsample::initial_split(d)), names(d))
   testthat::expect_error(calibrated_workflow(base, "truth", classification = "ovr", training_size = .5,
-    splits = prepared), "partition all rows")
+    splits = prepared), "partition all rows", fixed = TRUE)
 
   path <- tempfile(fileext = ".rds")
   on.exit(unlink(path), add = TRUE)

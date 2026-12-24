@@ -1,5 +1,5 @@
 testthat::test_that("pairwise calibration grid scores the coupled complete matrix", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- rbind(iris, iris[1:10, ])
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>
@@ -63,8 +63,8 @@ testthat::test_that("pairwise calibration grid scores the coupled complete matri
                     dimnames = list(NULL, names(component$folds)))
     predict(core, input, loss = state$loss)$probability
   })
-  testthat::expect_lte(max(abs(predicted - vennabers:::.couple_ovo(points, pairs,
-                                                         levels(data$truth)))), 1e-10)
+  # Odds form of the coupling, written independently of the package's own.
+  testthat::expect_lte(max(abs(predicted - pairwise_reference()$couple(points, levels(data$truth)))), 1e-10)
   path <- tempfile(fileext = ".rds")
   on.exit(unlink(path), add = TRUE)
   saveRDS(fitted, path)
@@ -74,7 +74,7 @@ testthat::test_that("pairwise calibration grid scores the coupled complete matri
 })
 
 testthat::test_that("pairwise model grids choose each fold and full path locally", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- iris
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>
@@ -101,7 +101,7 @@ testthat::test_that("pairwise model grids choose each fold and full path locally
 })
 
 testthat::test_that("two and four class pairwise grids retain their global class contract", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   fourth <- iris[iris$Species == "setosa", ]
   fourth$Sepal.Length <- fourth$Sepal.Length + 1
   fourth$Species <- "fourth"
@@ -139,7 +139,7 @@ testthat::test_that("two and four class pairwise grids retain their global class
 })
 
 testthat::test_that("joint and two-stage pairwise model and calibration grids fit", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- iris
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>
@@ -182,7 +182,7 @@ testthat::test_that("joint and two-stage pairwise model and calibration grids fi
 })
 
 testthat::test_that("model-only joint selection uses a separate global Cartesian plan", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- iris
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>
@@ -213,11 +213,11 @@ testthat::test_that("model-only joint selection uses a separate global Cartesian
                          nrow(two))
   config$joint_resamples <- NULL
   testthat::expect_error(calibrated_workflow(base, "truth", classification = "ovo",
-    model_training = "pairwise", tuning = config), "joint_resamples")
+    model_training = "pairwise", tuning = config), "requires `tuning$joint_resamples` on global data.", fixed = TRUE)
 })
 
 testthat::test_that("missing pair predictions invalidate the global candidate", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- iris
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>
@@ -230,11 +230,11 @@ testthat::test_that("missing pair predictions invalidate the global candidate", 
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth",
     classification = "ovo", model_training = "pairwise",
     loss = tune::tune("va_loss"), tuning = config, seed = 7), data),
-    "No eligible calibration grid candidate")
+    "No eligible calibration grid candidate", fixed = TRUE)
 })
 
 testthat::test_that("explicit global S/F roles stay separate from local pair plans", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- iris
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>
@@ -259,7 +259,7 @@ testthat::test_that("explicit global S/F roles stay separate from local pair pla
 })
 
 testthat::test_that("pairwise grid diagnostics and schema survive RDS restore", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   original <- iris
   names(original)[5L] <- "truth"
   schema <- venn_abers_schema(original, "truth", classification = "ovo")
@@ -287,7 +287,7 @@ testthat::test_that("pairwise grid diagnostics and schema survive RDS restore", 
 })
 
 testthat::test_that("joint pairwise grids generated from dials sizes match explicit grids", {
-  skip_if_no_integration("dials")
+  skip_if_no_integration("tune")
   data <- iris
   names(data)[5L] <- "truth"
   base <- workflows::workflow() |>

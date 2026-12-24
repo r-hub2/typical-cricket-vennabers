@@ -12,12 +12,12 @@ testthat::test_that("holdout and ensemble fits consume named inner pairs without
   fit_pair <- .fit_postprocessing_pair
   seen <- list()
   testthat::local_mocked_bindings(.fit_postprocessing_pair = function(workflow, data, plan, fold,
-      domain, settings, id, inner_id, ...) {
+      domain, settings, role, id, inner_id, ...) {
     members <- if (settings$postprocessing$strategy == "holdout") list(Holdout1 = fold$postprocessing) else
       fold$postprocessing
     testthat::expect_identical(plan, members[[inner_id]])
     seen[[length(seen) + 1L]] <<- paste(id, inner_id, sep = "/")
-    fit_pair(workflow, data, plan, fold, domain, settings, id, inner_id, ...)
+    fit_pair(workflow, data, plan, fold, domain, settings, role, id, inner_id, ...)
   })
   for (strategy in c("holdout", "ensemble")) for (prediction_model in c("matched", "full")) {
     seen <- list()
@@ -179,11 +179,15 @@ testthat::test_that("ensemble requests and local partitions fail before any lear
   post <- list(method = "sigmoid", sigmoid_input = "probability", strategy = "ensemble", v = 3)
   for (v in list(NULL, TRUE, NA_real_, Inf, numeric(), c(2, 3), 1, 2.5, matrix(3), .Machine$integer.max + 1)) {
     bad <- post; bad["v"] <- list(v)
-    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = bad), "postprocessing.*v")
+    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = bad),
+      "`postprocessing$v` must be one whole number of at least two.", fixed = TRUE)
   }
-  for (bad in list(post[-4], c(post, prop = .3), c(post, list(splits = function(data) NULL)),
-                  c(post, v = 3), c(post, unknown = 1))) {
-    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = bad), "[Pp]ostprocessing")
+  for (case in list(list(post[-4], "`postprocessing$v` must be one whole number of at least two."),
+                    list(c(post, prop = .3), "Postprocessing ensemble does not accept prop."),
+                    list(c(post, list(splits = function(data) NULL)), "Postprocessing splits cannot be combined with prop/v."),
+                    list(c(post, v = 3), "`postprocessing` must be a named list using only: "),
+                    list(c(post, unknown = 1), "`postprocessing` must be a named list using only: "))) {
+    testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = case[[1L]]), case[[2L]], fixed = TRUE)
   }
   va <- function(data) rsample::make_splits(list(analysis = 1:60, assessment = 61:80), data)
   plan <- function(data) {
@@ -197,39 +201,48 @@ testthat::test_that("ensemble requests and local partitions fail before any lear
   }
   registerS3method("fit", "workflow", guard, envir = asNamespace("generics"))
   on.exit(registerS3method("fit", "workflow", original, envir = asNamespace("generics")), add = TRUE)
-  check <- function(provider, pattern = "B/P plan") {
+  unsupported <- "`splits` must supply a simple Cross IID rset with at least two folds"
+  coverage <- "Cross assessment folds must partition every local row exactly once."
+  binding <- "Split data binding "
+  positions <- "three must partition all rows into nonempty, disjoint training and calibration positions"
+  check <- function(provider, message, id = "ensemble") {
     request <- post; request$v <- NULL; request$splits <- provider
-    testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = request), d), pattern)
+    testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = request), d),
+      paste0("Inductive1 / ", id, " sigmoid B/P plan: ", message), fixed = TRUE)
   }
-  check(function(data) list(analysis = 1:40, assessment = 41:60))
-  check(function(data) rsample::vfold_cv(data, v = 3, repeats = 2))
-  check(function(data) rsample::bootstraps(data, times = 3))
-  check(function(data) { p <- plan(data); p$splits[[3]] <- p$splits[[2]]; p })
-  check(function(data) { p <- plan(data); p$splits <- p$splits[1:2]; p[1:2, ] })
-  check(function(data) { p <- plan(data); p$id[2] <- p$id[1]; p })
+  check(function(data) list(analysis = 1:40, assessment = 41:60), unsupported)
+  check(function(data) rsample::vfold_cv(data, v = 3, repeats = 2), unsupported)
+  check(function(data) rsample::bootstraps(data, times = 3), unsupported)
+  check(function(data) { p <- plan(data); p$splits[[3]] <- p$splits[[2]]; p }, coverage)
+  check(function(data) { p <- plan(data); rsample::manual_rset(p$splits[1:2], p$id[1:2]) }, coverage)
+  check(function(data) { p <- plan(data); p$id[2] <- p$id[1]; p }, "Invalid fold ID name 'one'")
   for (mutate in list(function(x) { x$x[1] <- 99; x }, function(x) x[nrow(x):1, ],
                      function(x) { x$x <- as.integer(x$x); x }, function(x) x[rev(names(x))],
                      function(x) { levels(x$truth) <- rev(levels(x$truth)); x })) {
-    check(function(data) plan(mutate(data)), "binding")
+    check(function(data) plan(mutate(data)), binding)
   }
-  check(function(data) plan(d), "binding")
+  check(function(data) plan(d), binding)
   for (indices in list(list(analysis = c(21:60, 21L), assessment = 1:20),
                        list(analysis = 20:60, assessment = 1:20),
                        list(analysis = 22:60, assessment = 1:20),
-                       list(analysis = 21:60, assessment = c(1:19, 81L)),
-                       list(analysis = seq(2L, 60L, 2L), assessment = seq(1L, 59L, 2L)))) {
+                       list(analysis = 21:60, assessment = c(1:19, 81L)))) {
     check(function(data) { p <- plan(data); p$splits[[3]]$in_id <- indices$analysis
-      p$splits[[3]]$out_id <- indices$assessment; p })
+      p$splits[[3]]$out_id <- indices$assessment; p }, positions)
   }
+  check(function(data) { p <- plan(data); p$splits[[3]]$in_id <- seq(2L, 60L, 2L)
+    p$splits[[3]]$out_id <- seq(1L, 59L, 2L); p }, coverage)
   # Valid partitions with class-deficient B/P and too-small P are rejected too.
   check(function(data) rsample::manual_rset(lapply(list(seq(1L, 59L, 2L), seq(2L, 60L, 2L)), function(p)
-    rsample::make_splits(list(analysis = setdiff(1:60, p), assessment = p), data)), c("odd", "even")), "must contain all")
+    rsample::make_splits(list(analysis = setdiff(1:60, p), assessment = p), data)), c("odd", "even")),
+    "B (30 rows) must contain all model classes: a, b.", id = "odd")
   request <- post; request$v <- 100L
-  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = request), d), "not reduced")
+  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = request), d),
+    "Inductive1 / ensemble sigmoid B/P plan: v cannot exceed local Q rows; folds are not reduced.", fixed = TRUE)
   # The final local Q must be validated before the first pair can train.
   request <- post; request$v <- NULL
   request$splits <- function(data) if (data$x[1] == d$x[1]) NULL else rsample::vfold_cv(data, v = 2, strata = truth)
-  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", method = "cross", seed = 24, postprocessing = request), d), "B/P plan")
+  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", method = "cross", seed = 24, postprocessing = request), d),
+    "Fold1 / ensemble sigmoid B/P plan: `splits` must supply a simple Cross IID rset", fixed = TRUE)
 })
 
 testthat::test_that("inner fits consume one stable RNG stream and preserve all required pairs", {
@@ -384,9 +397,11 @@ testthat::test_that("one failed or missing inner pair fails the entire ensemble 
     fit <- generics::fit(spec, d)
     ensemble <- workflows::extract_fit_engine(fit)$models[[1]]
     missing <- ensemble; missing$models[[2]] <- NULL
-    testthat::expect_error(predict(missing, d, type = "prob"), "Inductive1.*incomplete")
+    testthat::expect_error(predict(missing, d, type = "prob"),
+      "^Inductive1 (tailor_logistic|sigmoid) incomplete inner ensemble\\.$")
     missing <- ensemble; missing$models[2] <- list(NULL)
-    testthat::expect_error(predict(missing, d, type = "prob"), "Inductive1.*incomplete")
+    testthat::expect_error(predict(missing, d, type = "prob"),
+      "^Inductive1 (tailor_logistic|sigmoid) incomplete inner ensemble\\.$")
     calls <- 0L
     failed_fit <- function(object, data, ...) {
       if (!inherits(workflows::extract_spec_parsnip(object), "vennabers")) {
@@ -397,7 +412,7 @@ testthat::test_that("one failed or missing inner pair fails the entire ensemble 
     }
     registerS3method("fit", "workflow", failed_fit, envir = asNamespace("generics"))
     on.exit(registerS3method("fit", "workflow", original_fit, envir = asNamespace("generics")), add = TRUE)
-    testthat::expect_error(generics::fit(spec, d), "Inductive1 / Fold2.*injected B failure")
+    testthat::expect_error(generics::fit(spec, d), "^Inductive1 / Fold2 .*: injected B failure$")
     registerS3method("fit", "workflow", original_fit, envir = asNamespace("generics"))
     calls <- 0L
     failed_predict <- function(object, new_data, ...) {
@@ -409,9 +424,10 @@ testthat::test_that("one failed or missing inner pair fails the entire ensemble 
     }
     registerS3method("predict", "workflow", failed_predict, envir = asNamespace("stats"))
     on.exit(registerS3method("predict", "workflow", original_predict, envir = asNamespace("stats")), add = TRUE)
-    testthat::expect_error(predict(fit, d, type = "prob"), "Inductive1.*Fold2.*injected prediction failure")
+    testthat::expect_error(predict(fit, d, type = "prob"),
+      "^Inductive1 base workflow .* / Fold2 .*: injected prediction failure$")
     calls <- 0L
-    testthat::expect_error(generics::fit(spec, d), "Inductive1.*Fold2.*injected prediction failure")
+    testthat::expect_error(generics::fit(spec, d), "^Inductive1 / Fold2 .*: injected prediction failure$")
   })
 })
 
@@ -433,7 +449,7 @@ testthat::test_that("ensemble pairs align named outputs and reject failed postpr
       if (inherits(workflows::extract_spec_parsnip(object), "vennabers")) return(p)
       calls <<- calls + 1L
       if (calls %% 2L == 0L) {
-        if (broken) { if (type == "raw") p[1] <- Inf else p[[1]][1] <- NaN }
+        if (broken) { if (type == "raw") p[1] <- Inf else p[[1]][1] <- Inf }
         if (type == "prob") p <- p[rev(names(p))]
       }
       p
@@ -442,7 +458,8 @@ testthat::test_that("ensemble pairs align named outputs and reject failed postpr
     on.exit(registerS3method("predict", "workflow", original, envir = asNamespace("stats")), add = TRUE)
     testthat::expect_identical(predict(fit, d, type = "prob"), expected)
     broken <- TRUE; calls <- 0L
-    testthat::expect_error(predict(fit, d, type = "prob"), "Inductive1.*Fold2")
+    testthat::expect_error(predict(fit, d, type = "prob"),
+      "^Inductive1 base workflow .* / Fold2 .*: (Tailor input|sigmoid prediction|`sigmoid glm_link prediction`) ")
     registerS3method("predict", "workflow", original, envir = asNamespace("stats"))
     calls <- 0L
     if (kind == "tailor_logistic") {
@@ -460,6 +477,7 @@ testthat::test_that("ensemble pairs align named outputs and reject failed postpr
         result
       }, .package = "stats")
     }
-    testthat::expect_error(generics::fit(spec, d), "Inductive1 / Fold2.*P")
+    testthat::expect_error(generics::fit(spec, d),
+      "^Inductive1 / Fold2 .*: (P has no learned logistic state|sigmoid P fit did not converge)")
   })
 })

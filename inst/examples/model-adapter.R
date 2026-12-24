@@ -3,7 +3,7 @@
 # preprocessing, splits and calibration: every local fit trains a fresh model on
 # its own prepared rows, and the calibrator never sees those training rows.
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 examples <- list()
 if (all(vapply(c("parsnip", "workflows", "recipes", "rsample", "withr", "nnet"),

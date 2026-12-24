@@ -3,7 +3,7 @@
 # (source models, class pairs, Full1 and postprocessing B) uses them on its own
 # rows only. calibrated_workflow() and fit() take no extra fit arguments.
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 if (all(vapply(c("parsnip", "workflows", "rsample", "withr", "rpart"),
                requireNamespace, logical(1), quietly = TRUE))) {

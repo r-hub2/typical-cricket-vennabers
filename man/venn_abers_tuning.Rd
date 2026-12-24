@@ -31,7 +31,12 @@ Selected values and native results keep the original parameter IDs. The ID
 identities.
 Calibration selection also records the
 disjoint selection (S) and final fit (F) row positions. In full-model mode,
-\code{models$Full1} is its separate local search. With postprocessing, each
+\code{models} (per class pair in pairwise fits) holds one record per VA fold plus
+one for the full model. Each is a separate local search; under a pairwise
+\code{joint} Grid, each records the settings chosen for the source models or for
+the full model. The full model is named \code{Full1}. If a caller's VA fold already uses
+that name, it gets the next free numeric suffix (\code{Full1.1}, \code{Full1.2},
+etc.); \code{sources} names the actual ID. With postprocessing, each
 \code{models} entry is a list of local B searches named by inner fold, with
 \code{fold_id}, \code{inner_fold}, B positions and \code{search_seed} (one draw per B from the fit stream, so each search has its own RNG stream); budgets report \code{inner_pairs}.
 For regression calibration searches, saved native predictions also carry the
@@ -50,7 +55,10 @@ with \code{strategy = "joint"} or \code{"two_stage"} and \code{model} and/or
 Each search has \code{method = "grid"} or \code{"bayes"}. Grid uses a concrete grid data frame with columns
 named by placeholder IDs or a positive integer grid size with dials
 \code{param_info}. Bayes uses positive whole \code{initial} and \code{iter} budgets plus
-\code{param_info}; \code{initial} must exceed the number of tuned parameters. Its
+\code{param_info}; \code{initial} must exceed the number of tuned parameters. Without
+\code{control}, Bayes uses \code{tune::control_bayes(save_pred = TRUE)} whose seed is drawn
+under the constructor's \code{seed}, so the same \code{seed} repeats the search in a new session;
+with \code{seed = NULL}, tune draws it from the caller's random stream. A supplied
 \code{control_bayes()} must save predictions, use \code{uncertain = Inf}, and supplies
 the seed, \code{no_improve}, and optional time limit. Local model searches and calibration searches require
 \code{resamples = function(data) ...} (or a bound rsample rset); pairwise
@@ -63,13 +71,26 @@ dropped and repeated proposals spend one step of the \code{iter} budget and coun
 toward \code{no_improve}; the time limit is checked between complete steps. Too few
 complete initial candidates stop the fit with their reasons. Inner parallelism is disabled, and a custom
 \code{extract} callback is unavailable because selection uses extraction for
-diagnostics.
+diagnostics. Inner searches print nothing, inside \code{fit()} and inside an outer
+\code{tune::fit_resamples()} or \code{tune_*()} run, unless their \code{control} sets
+\code{verbose = TRUE} (or, for Bayes, \code{verbose_iter = TRUE}); the outer run's
+issue summary and \code{tune::collect_notes()} cover only its own fits. The notes of
+an inner search stay in its native result: read them with
+\code{tune::collect_notes(venn_abers_tuning(fit)$calibration$native)}, or with
+\code{$models[[fold]]$native} for a model search. Bayes searches also collect them,
+per step, in \code{notes}.
 Model/recipe and calibration IDs must be unique. The ID \code{id} is unsupported
 because native tune uses it for resample identities. Calibration search requires
 exactly one of \code{selection_prop} (the proportion reserved for selection S)
 or \code{selection_split} (rsplit or function, with analysis=final fit F and
 assessment=selection S). S is never included in F. Automatic calibration
 selection requires \code{splits=NULL} or a local plan provider function.
+So does \code{joint} model selection: each candidate is a calibrated workflow
+refitted on resample data, where a static \code{rset} or \code{rsplit} cannot
+bind. \code{calibrated_workflow()} rejects such a plan; wrap it in a function of
+the data, e.g. \code{function(data) rsample::vfold_cv(data, v = 3)}, which every
+candidate then applies to its own rows. Model-only \code{two_stage} selection
+accepts static plans, because its candidates have no Venn-Abers step.
 In pairwise OvO \code{two_stage}, model searches and resamples run on each local class pair. Calibration
 selection scores the coupled complete Multiclass output on S; its final fit
 uses only F. Pair plans must be local provider functions when calibration is tuned.
@@ -94,8 +115,8 @@ classification options are rejected. Every inner calibration fold must satisfy
 when epsilon is supplied. Invalid local candidates are excluded without clipping.
 Joint model selection scores complete IVAR/CVAR predictions; two-stage selection
 scores the uncalibrated numeric predictions first. Fixed model/recipe or
-moderation options stay fixed. Each Cross source and Full1 searches only its
-own training domain; Full1 never averages fold choices. The return value above describes selections and diagnostics.
+moderation options stay fixed. Each Cross source and the full model search only their
+own training domain; the full model never averages fold choices. The return value above describes selections and diagnostics.
 }
 \section{Tuned postprocessing}{
 With \code{postprocessing}, every engine/recipe search runs inside its own B:
@@ -111,12 +132,15 @@ VA folds and F may choose different settings; none are averaged or copied.
 settings (no nested search). The first \code{two_stage} step scores the raw
 engine/recipe without postprocessor or VA; calibration options are then chosen
 on S as before, and S never returns to final B/P fits. A candidate is eligible
-only with valid finite main scores on every expected resample, inner pair and row;
+only with valid finite main scores on every expected resample and inner pair.
+Every assessment row must be returned; rows without a base prediction are
+\code{NA} and left out of the score, as in yardstick;
 a failed final composition fit aborts without a fallback candidate.
 
 A static \code{postprocessing$splits} plan cannot bind to candidate data, so
 joint model selection and calibration selection require a plan function or
-prop/v. \code{venn_abers_tuning(object)$models[[fold]]} (and, for pairwise,
+prop/v, just as they require \code{splits=NULL} or a local plan provider
+function. \code{venn_abers_tuning(object)$models[[fold]]} (and, for pairwise,
 \code{$models[[pair]][[fold]]}) is a list of local searches named by inner fold
 (\code{Holdout1} or the ensemble fold IDs); each records \code{fold_id},
 \code{inner_fold}, its B positions and the usual search diagnostics. Each

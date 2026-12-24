@@ -1,7 +1,7 @@
 # After installation: source(system.file("examples", "calibration-graphics.R",
 #                                       package = "vennabers"))
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 # Fit diagnoses draw the stored state of a calibrator and need no new truth
 # values. Assessment graphics need held-out pairs of truth and prediction.

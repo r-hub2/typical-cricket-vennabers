@@ -1,5 +1,5 @@
 testthat::test_that("linear Tailor preserves public workflow and IVAR/CVAR parity across scales", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   # Predeclared positive scale s is the unit multiplier, independent of results.
   close <- function(actual, expected, s) {
     testthat::expect_identical(dim(actual), dim(expected))
@@ -78,13 +78,14 @@ testthat::test_that("linear Tailor preserves public workflow and IVAR/CVAR parit
         testthat::expect_identical(nrow(small$prediction), n)
         if (n) close(small$prediction$.pred, batch, s)
       }
-      for (type in c("conf_int", "pred_int")) testthat::expect_error(predict(fit, d, type = type), "type")
+      for (type in c("conf_int", "pred_int")) testthat::expect_error(predict(fit, d, type = type),
+        "`type` must be one of: numeric.", fixed = TRUE)
     }
   }
 })
 
 testthat::test_that("numeric zero/one truth stays regression and automatic P plans are unstratified", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:120), truth = rep(c(0, 1), 60))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::linear_reg(engine = "lm"))
@@ -109,7 +110,7 @@ testthat::test_that("numeric zero/one truth stays regression and automatic P pla
 })
 
 testthat::test_that("linear holdouts separate early plan errors from later failed fits", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:120), truth = 10 + 3 * sin(1:120) + cos(1:120))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::linear_reg(engine = "lm"))
@@ -123,14 +124,19 @@ testthat::test_that("linear holdouts separate early plan errors from later faile
     splits = va, postprocessing = post), d)
   testthat::expect_identical(predict(adopted, d), predict(fit, d))
   duplicate <- canonical; duplicate$adjustments <- rep(duplicate$adjustments, 2L)
-  for (bad in list(tailor::tailor() |> tailor::adjust_numeric_calibration(method = "linear", smooth = TRUE),
-      tailor::tailor() |> tailor::adjust_numeric_calibration(method = "none"),
-      duplicate,
-      workflows::extract_tailor(workflows::extract_fit_engine(fit)$models[[1L]]))) {
-    testthat::expect_error(calibrated_workflow(workflows::add_tailor(base, bad), "truth", postprocessing = post), "[Tt]ailor")
+  for (case in list(
+    list(tailor::tailor() |> tailor::adjust_numeric_calibration(method = "linear", smooth = TRUE),
+         "Postprocessing Tailor step must match the untrained canonical linear step."),
+    list(tailor::tailor() |> tailor::adjust_numeric_calibration(method = "none"),
+         "Postprocessing Tailor arguments must be exactly method='linear', smooth=FALSE."),
+    list(duplicate, "Postprocessing requires exactly one untrained canonical Tailor linear step with smooth=FALSE."),
+    list(workflows::extract_tailor(workflows::extract_fit_engine(fit)$models[[1L]]), "trained tailor"))) {
+    testthat::expect_error(calibrated_workflow(workflows::add_tailor(base, case[[1L]]), "truth", postprocessing = post),
+                           case[[2L]], fixed = TRUE)
   }
   constant <- d; constant$x <- 1
-  testthat::expect_error(suppressWarnings(generics::fit(spec, constant)), "tailor_linear.*full design rank 2")
+  testthat::expect_error(suppressWarnings(generics::fit(spec, constant)),
+    "Inductive1 / Holdout1 tailor_linear (B=60, P=30): P requires full design rank 2", fixed = TRUE)
   original <- probably::cal_estimate_linear
   for (fault in c("none", "missing", "nonconverged", "nonfinite", "warning")) local({
     replacement <- function(...) {
@@ -146,10 +152,14 @@ testthat::test_that("linear holdouts separate early plan errors from later faile
     if (fault == "warning") {
       testthat::expect_warning(valid <- generics::fit(spec, d), "Holdout1 tailor_linear.*instrumented successful warning")
       testthat::expect_match(workflows::extract_fit_engine(valid)$postprocessing[[1L]]$warnings, "successful warning")
-    } else testthat::expect_error(suppressWarnings(generics::fit(spec, d)), "Holdout1 tailor_linear")
+    } else testthat::expect_error(suppressWarnings(generics::fit(spec, d)), paste0(
+      "Inductive1 / Holdout1 tailor_linear (B=60, P=30): ", switch(fault, none = "P has no learned linear state",
+        # An empty estimate list already breaks Tailor's own fit, so only the context is ours.
+        missing = "", "P linear fit did not converge")), fixed = TRUE)
   })
   original_predict <- getS3method("predict", "model_fit", envir = asNamespace("parsnip"))
   for (value in c(Inf, NA_real_, NaN)) local({
+    lost <- is.na(value)
     corrupt <- function(object, new_data, type = NULL, opts = list(), ...) {
       p <- original_predict(object, new_data, type = type, opts = opts, ...)
       if (".pred" %in% names(p) && !inherits(object$spec, "vennabers")) p$.pred[1L] <- value
@@ -158,8 +168,15 @@ testthat::test_that("linear holdouts separate early plan errors from later faile
     testthat::local_mocked_bindings(predict.model_fit = corrupt, .package = "parsnip")
     registerS3method("predict", "model_fit", corrupt, envir = asNamespace("stats"))
     on.exit(registerS3method("predict", "model_fit", original_predict, envir = asNamespace("stats")), add = TRUE)
-    testthat::expect_error(generics::fit(spec, d), "Tailor numeric input")
-    testthat::expect_error(predict(fit, d), "Tailor numeric input")
+    if (lost) {
+      testthat::expect_identical(which(is.na(predict(fit, d)$.pred)), 1L)
+      testthat::expect_match(testthat::capture_warnings(generics::fit(spec, d)), "Dropped 1 of [0-9]+ (P|calibration) rows")
+    } else {
+      testthat::expect_error(generics::fit(spec, d),
+        "Inductive1 / Holdout1 tailor_linear (B=60, P=30): `Tailor numeric input` must be a numeric vector of finite values", fixed = TRUE)
+      testthat::expect_error(predict(fit, d),
+        "Inductive1 / Holdout1 tailor_linear (B=60, P=30): `Tailor numeric input` must be a numeric vector of finite values", fixed = TRUE)
+    }
   })
   # Invalid plans must fail before the external workflow training boundary.
   calls <- new.env(); calls$n <- 0L
@@ -170,30 +187,37 @@ testthat::test_that("linear holdouts separate early plan errors from later faile
   }
   registerS3method("fit", "workflow", guard, envir = asNamespace("generics"))
   on.exit(registerS3method("fit", "workflow", original_fit, envir = asNamespace("generics")), add = TRUE)
-  check <- function(provider, pattern = "B/P plan") {
+  check <- function(provider, message) {
     bad <- post; bad$splits <- provider
-    testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = bad), d), pattern)
+    testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = bad), d),
+      paste0("Inductive1 / Holdout1 tailor_linear B/P plan: ", message), fixed = TRUE)
     testthat::expect_identical(calls$n, 0L)
   }
-  check(function(data) NULL)
+  partition <- "Inductive1 must partition all rows into nonempty, disjoint training and calibration positions"
+  check(function(data) NULL, "`splits` must supply an Inductive IID holdout")
   for (P in list(integer(), 90L, 89:90)) check(function(data)
-    rsample::make_splits(list(analysis = setdiff(1:90, P), assessment = P), data))
+    rsample::make_splits(list(analysis = setdiff(1:90, P), assessment = P), data),
+    if (length(P)) paste0("P has ", length(P), " rows; requires at least 3 (more than design rank 2).") else partition)
   for (positions in list(list(analysis = 1:60, assessment = 60:90), list(analysis = 1:60, assessment = 62:90))) {
-    check(function(data) rsample::make_splits(positions, data))
+    check(function(data) rsample::make_splits(positions, data), partition)
   }
   for (mutate in list(function(x) { x$x[1L] <- 999; x }, function(x) x[nrow(x):1, ],
       function(x) { x$x <- as.integer(x$x); x }, function(x) x[rev(names(x))])) {
-    check(function(data) rsample::make_splits(list(analysis = 1:60, assessment = 61:90), mutate(data)), "binding")
+    check(function(data) rsample::make_splits(list(analysis = 1:60, assessment = 61:90), mutate(data)), "Split data binding ")
   }
   bad_post <- post; bad_post$method <- "tailor_logistic"
-  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", postprocessing = bad_post), d), "incompatible")
+  testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", postprocessing = bad_post), d),
+    "are incompatible", fixed = TRUE)
   for (option in list(list(m = 16), list(epsilon = .01), list(epsilon = .999))) {
     testthat::expect_error(generics::fit(do.call(calibrated_workflow,
-      c(list(workflow = base, outcome = "truth", splits = va, postprocessing = post), option)), d), "calibration size")
+      c(list(workflow = base, outcome = "truth", splits = va, postprocessing = post), option)), d),
+        "Inductive1 calibration size 30: `m` must be", fixed = TRUE)
   }
   for (value in c(Inf, NA_real_, NaN)) {
     bad <- d; bad$truth[80L] <- value
-    testthat::expect_error(generics::fit(spec, bad), "regression truth")
+    testthat::expect_error(generics::fit(spec, bad), if (is.na(value))
+      "Outcome 'truth' must be nonmissing; it has 1 missing value (row 80)." else
+      "`truth regression truth` must be a numeric vector of finite values.", fixed = TRUE)
   }
   testthat::expect_identical(calls$n, 0L)
   # Even a bad last B/P plan in Cross prevents the first B fit.
@@ -203,9 +227,11 @@ testthat::test_that("linear holdouts separate early plan errors from later faile
     rsample::initial_split(data, .7)
   }
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", method = "cross", seed = 42,
-    postprocessing = cross_post), d), "B/P plan")
+    postprocessing = cross_post), d),
+      "Fold4 / Holdout1 tailor_linear B/P plan: `splits` must supply an Inductive IID holdout", fixed = TRUE)
   testthat::expect_identical(calls$n, 0L)
-  testthat::expect_error(suppressWarnings(generics::fit(spec, constant)), "full design rank 2")
+  testthat::expect_error(suppressWarnings(generics::fit(spec, constant)),
+    "Inductive1 / Holdout1 tailor_linear (B=60, P=30): P requires full design rank 2", fixed = TRUE)
   testthat::expect_identical(calls$n, 1L)
   # Exactly three varying P rows suffice for the two-coefficient fit.
   post$splits <- function(data) rsample::make_splits(list(analysis = 1:87, assessment = 88:90), data)
@@ -213,7 +239,7 @@ testthat::test_that("linear holdouts separate early plan errors from later faile
 })
 
 testthat::test_that("B/P/C mutations obey the regression learning roles", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- data.frame(x = sin(1:120), truth = 10 + 3 * sin(1:120) + cos(1:120))
   base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ x, d) |> recipes::step_normalize(x)) |>
     workflows::add_model(parsnip::linear_reg(engine = "lm"))

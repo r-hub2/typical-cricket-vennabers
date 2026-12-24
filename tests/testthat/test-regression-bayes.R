@@ -31,20 +31,14 @@ testthat::test_that("regression Bayes selects moderation and preserves its fitte
   testthat::expect_true(all(abs(predict(fitted, data)$.pred - expected) <=
     1e-10 + 1e-10 * abs(expected)))
   saved <- tempfile(fileext = ".rds")
-  script <- tempfile(fileext = ".R")
-  log <- tempfile(fileext = ".log")
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
+  on.exit(unlink(saved), add = TRUE)
   saveRDS(list(fitted = fitted, data = data, prediction = predict(fitted, data)), saved)
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers)", paste0("saved <- readRDS(", deparse(saved), ")"),
+  run_vennabers_process(c(
+    paste0("saved <- readRDS(", deparse(saved), ")"),
     'trace("tune_bayes", where = asNamespace("tune"), tracer = quote(stop("Unexpected search")), print = FALSE)',
     'trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected fit")), print = FALSE)',
     'stopifnot(identical(predict(saved$fitted, saved$data), saved$prediction))'
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)),
-    stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(readLines(log), collapse = "\n"))
+  ))
 })
 
 testthat::test_that("regression Bayes does not replace a failed final fit", {
@@ -59,8 +53,8 @@ testthat::test_that("regression Bayes does not replace a failed final fit", {
   final_predict <- function(object, new_data) {
     if (object$variant == 1L) new_data$x else rep(object$mean, nrow(new_data))
   }
-  register_reference_engine("linear_reg", "regression", "final_fit", "final_predict", "numeric",
-    engine = "bayes_final_reference", new_model = FALSE)
+  register_reference_engine("linear_reg", "regression", final_fit, final_predict, "numeric",
+    engine = "bayes_final_reference")
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::linear_reg() |>
       parsnip::set_engine("bayes_final_reference", variant = tune::tune("variant")))
@@ -74,7 +68,7 @@ testthat::test_that("regression Bayes does not replace a failed final fit", {
     resamples = function(d) rsample::vfold_cv(d, v = 2),
     control = tune::control_bayes(seed = 4, save_pred = TRUE, no_improve = 2L)))
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth",
-    tuning = config, seed = 7), data), "planned final fit failure")
+    tuning = config, seed = 7), data), "planned final fit failure", fixed = TRUE)
   testthat::expect_equal(sum(vapply(audit$fits, function(f)
     f$variant == 0L && f$rows > 60L, logical(1))), 0L)
 })
@@ -95,11 +89,11 @@ testthat::test_that("regression Bayes rejects locally invalid moderation and rec
       control = tune::control_bayes(seed = 4, save_pred = TRUE, no_improve = 2L)))
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth",
     m = tune::tune("moderation"), tuning = config, seed = 7), data),
-    "complete initial calibration candidates")
+    "complete initial calibration candidates", fixed = TRUE)
   config$calibration$param_info <- params(c(.001, .02), "double")
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth",
     epsilon = tune::tune("moderation"), tuning = config, seed = 7), data),
-    "complete initial calibration candidates")
+    "complete initial calibration candidates", fixed = TRUE)
   config$calibration$param_info <- params(c(1L, 2L), "integer")
   config$calibration$control <- tune::control_bayes(seed = 4, save_pred = TRUE,
     no_improve = 2L, time_limit = 1e-9)
@@ -244,8 +238,8 @@ testthat::test_that("Bayes accounts for discarded and repeated proposals without
     list(variant = variant)
   }
   strict_predict <- function(object, new_data) new_data$x / object$variant
-  register_reference_engine("linear_reg", "regression", "strict_fit", "strict_predict", "numeric",
-    engine = "strict_bayes_reference", new_model = FALSE)
+  register_reference_engine("linear_reg", "regression", strict_fit, strict_predict, "numeric",
+    engine = "strict_bayes_reference")
   data <- data.frame(x = seq(-1, 1, length.out = 120))
   data$truth <- data$x
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>

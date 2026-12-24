@@ -118,14 +118,16 @@ testthat::test_that("full domains use their own local inner counts and fail with
       }
       original(object, ...)
     }, envir = asNamespace("generics"))
-    tryCatch(testthat::expect_error(generics::fit(spec, d), "pair_1 Full1 / .*final engine failure"),
+    tryCatch(testthat::expect_error(generics::fit(spec, d), "^pair_1 Full1 / .*: final engine failure$"),
       finally = registerS3method("fit", "workflow", original, envir = asNamespace("generics")))
     testthat::expect_equal(seen, fail)
     bad <- workflows::extract_fit_parsnip(fit)
     if (strategy == "ensemble") bad$fit$pair_models[[1]]$models$Full1$models[[2]] <- NULL else
       bad$fit$pair_models[[1]]$models$Full1 <- NULL
-    testthat::expect_error(predict(bad, d, type = "prob"), "pair_1.*(incomplete|identity)")
-    testthat::expect_error(predict(fit, d, type = "prob", prediction_model = "matched"), "Unknown|must be empty|unused|does not accept")
+    testthat::expect_error(predict(bad, d, type = "prob"),
+      "^pair_1 (model/pair/fold identity does not match the fitted mapping|Full1 incomplete inner ensemble)\\.$")
+    testthat::expect_error(predict(fit, d, type = "prob", prediction_model = "matched"),
+      "`...` must be empty; unsupported argument: prediction_model.", fixed = TRUE)
   }
 })
 
@@ -221,9 +223,10 @@ testthat::test_that("failed final postprocessors abort after successful source f
     if (kind == "sigmoid") post$sigmoid_input <- "glm_link"
     spec <- calibrated_workflow(base, "truth", seed = 42, prediction_model = "full", postprocessing = post)
     if (kind == "tailor_logistic") {
-      testthat::expect_warning(testthat::expect_error(generics::fit(spec, d), "Full1 / Fold1.*no learned logistic state"),
+      testthat::expect_warning(testthat::expect_error(generics::fit(spec, d),
+        "^Full1 / Fold1 .*: P has no learned logistic state"),
         "Full1 / Fold1.*final postprocessor failure")
-    } else testthat::expect_error(generics::fit(spec, d), "Full1 / Fold1.*final postprocessor failure")
+    } else testthat::expect_error(generics::fit(spec, d), "^Full1 / Fold1 .*: final postprocessor failure$")
     testthat::expect_equal(seen, 4L)
   }
 })
@@ -327,13 +330,12 @@ testthat::test_that("pairwise and shared multiclass F compositions keep B/P role
       }
     }
   }
-  saved <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
+  saved <- tempfile(fileext = ".rds")
+  on.exit(unlink(saved), add = TRUE)
   saveRDS(list(fits = fits, new = new, expected = lapply(fits, function(fit)
     list(prob = predict(fit, new, type = "prob"), details = venn_abers_details(fit, new)))), saved)
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers); loadNamespace('workflows'); Sys.setenv(VENNABERS_PLAN_GUARD = '1')",
+  run_vennabers_process(c(
+    "loadNamespace('workflows'); Sys.setenv(VENNABERS_PLAN_GUARD = '1')",
     "guard <- function(...) stop('Unexpected learning')",
     "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
     "registerS3method('fit', 'tailor', guard, envir=asNamespace('generics'))",
@@ -342,7 +344,34 @@ testthat::test_that("pairwise and shared multiclass F compositions keep B/P role
     "  fit <- saved$fits[[name]]",
     "  stopifnot(identical(predict(fit, saved$new, type = 'prob'), saved$expected[[name]]$prob))",
     "  stopifnot(identical(venn_abers_details(fit, saved$new), saved$expected[[name]]$details))",
-    "}"), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(readLines(log), collapse = "\n"))
+    "}"))
+})
+
+testthat::test_that("full models reject a static postprocessing plan at construction", {
+  skip_if_no_integration("tailor", "probably")
+  d <- data.frame(x = sin(1:120), truth = factor(rep(c("a", "b"), 60)))
+  base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
+    workflows::add_model(parsnip::logistic_reg(engine = "glm"))
+  sp <- withr::with_seed(3, rsample::initial_split(d, prop = 0.75))
+  q <- rsample::analysis(sp)
+  holdout <- list(method = "tailor_logistic", strategy = "holdout",
+    splits = withr::with_seed(4, rsample::initial_split(q, prop = 0.7)))
+  # A static B/P plan is bound to Q, so it serves matched models only.
+  matched <- calibrated_workflow(base, "truth", splits = sp, postprocessing = holdout)
+  testthat::expect_s3_class(generics::fit(matched, d), "workflow")
+  testthat::expect_error(
+    calibrated_workflow(base, "truth", splits = sp, prediction_model = "full", postprocessing = holdout),
+    "^`prediction_model = 'full'.*static `postprocessing\\$splits`.*function\\(data\\) rsample::initial_split\\(data")
+  ensemble <- list(method = "tailor_logistic", strategy = "ensemble",
+    splits = withr::with_seed(4, rsample::vfold_cv(q, v = 3)))
+  testthat::expect_error(
+    calibrated_workflow(base, "truth", splits = sp, prediction_model = "full", postprocessing = ensemble),
+    "^`prediction_model = 'full'.*static `postprocessing\\$splits`.*function\\(data\\) rsample::vfold_cv\\(data")
+  # Providers and prop/v re-plan on every local domain, F included.
+  for (post in list(list(method = "tailor_logistic", strategy = "holdout",
+                         splits = function(data) rsample::initial_split(data, prop = 0.7)),
+                    list(method = "tailor_logistic", strategy = "holdout", prop = 0.7))) {
+    full <- calibrated_workflow(base, "truth", splits = sp, seed = 5, prediction_model = "full", postprocessing = post)
+    testthat::expect_named(workflows::extract_fit_engine(generics::fit(full, d))$models, "Full1")
+  }
 })

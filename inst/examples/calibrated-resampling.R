@@ -1,5 +1,5 @@
 # Run against an installed vennabers package. Helpers here are an executable
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 # audit of these fixed-configuration examples, not an evaluation API.
 check_outer_splits <- function(outer) {
   ids <- setdiff(names(outer), "splits")

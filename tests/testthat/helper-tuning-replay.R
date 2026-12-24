@@ -3,10 +3,9 @@
 # or search; `s$snapshot` must match the sequential reference throughout.
 # Optional `checks` are script lines run last on the `restored` worker fits.
 run_guarded_replay <- function(saved, metrics, packages, info = "", checks = character()) {
-  fitted <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(fitted, script, log)), add = TRUE)
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"), "library(vennabers)",
+  fitted <- tempfile(fileext = ".rds")
+  on.exit(unlink(fitted), add = TRUE)
+  run_vennabers_process(c(
     paste0("s <- readRDS(", deparse(saved), ")"),
     worker_replay(metrics, packages, character()),
     "checker <- new.env(); sys.source(system.file('examples', 'check-encoded-evaluation.R', package = 'vennabers'), checker)",
@@ -23,9 +22,7 @@ run_guarded_replay <- function(saved, metrics, packages, info = "", checks = cha
     "for (f in c('tune_grid', 'tune_bayes')) trace(f, where = asNamespace('tune'), tracer = quote(guard()), print = FALSE)",
     "for (i in seq_along(restored)) stopifnot(identical(s$snapshot(restored[[i]]$workflow, r$new), s$snapshot(expected[[i]], r$new)))",
     checks
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(info, paste(readLines(log), collapse = "\n")))
+  ), info = info)
 }
 
 # Complete stored state of a tuned postprocessed fit for run_guarded_replay():
@@ -47,8 +44,8 @@ postprocessing_replay_snapshot <- function(fit, new, schema = NULL) {
 
 # Shared checks for the independently scheduled search/domain replay tests.
 check_tuning_replay <- function(search, domain) {
-  for (pkg in c("tune", "yardstick", "future", "recipes", "rpart")) testthat::skip_if_not_installed(pkg)
-  source("helper-helpers.R")
+  skip_if_no_integration("tune", "yardstick", "future", "rpart")
+  source("helper-helpers.R", local = TRUE)
   snapshot <- function(fit, new, schema = NULL) {
     tuning <- venn_abers_tuning(fit)
     selection <- function(x) {

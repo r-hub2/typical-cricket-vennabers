@@ -1,5 +1,5 @@
 testthat::test_that("nested candidates fit without rebuilding public workflows", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   data <- data.frame(x = sin(seq_len(160) / 7),
     truth = factor(rep(c("yes", "no"), 80)))
   base <- workflows::workflow() |>

@@ -406,10 +406,10 @@ its own search too; it does not inherit or average fold choices.</p>
 <div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="fu">library</span>(vennabers)</span>
 <span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">19</span>)</span>
 <span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a>data <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">x =</span> <span class="fu">rnorm</span>(<span class="dv">800</span>))</span>
-<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a>data<span class="sc">$</span>truth <span class="ot">&lt;-</span> <span class="fu">factor</span>(<span class="fu">ifelse</span>(<span class="fu">runif</span>(<span class="dv">800</span>) <span class="sc">&lt;</span> <span class="fu">plogis</span>(.<span class="dv">5</span> <span class="sc">*</span> data<span class="sc">$</span>x),</span>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a>data<span class="sc">$</span>truth <span class="ot">&lt;-</span> <span class="fu">factor</span>(<span class="fu">ifelse</span>(<span class="fu">runif</span>(<span class="dv">800</span>) <span class="sc">&lt;</span> <span class="fu">plogis</span>(<span class="fl">.5</span> <span class="sc">*</span> data<span class="sc">$</span>x),</span>
 <span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a>                            <span class="st">&quot;yes&quot;</span>, <span class="st">&quot;no&quot;</span>), <span class="at">levels =</span> <span class="fu">c</span>(<span class="st">&quot;yes&quot;</span>, <span class="st">&quot;no&quot;</span>))</span>
 <span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">20</span>)</span>
-<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>split <span class="ot">&lt;-</span> rsample<span class="sc">::</span><span class="fu">initial_split</span>(data, <span class="at">prop =</span> .<span class="dv">8</span>, <span class="at">strata =</span> truth)</span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a>split <span class="ot">&lt;-</span> rsample<span class="sc">::</span><span class="fu">initial_split</span>(data, <span class="at">prop =</span> <span class="fl">.8</span>, <span class="at">strata =</span> truth)</span>
 <span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a>development <span class="ot">&lt;-</span> rsample<span class="sc">::</span><span class="fu">analysis</span>(split)</span>
 <span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a></span>
 <span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a>recipe <span class="ot">&lt;-</span> recipes<span class="sc">::</span><span class="fu">recipe</span>(truth <span class="sc">~</span> x, <span class="at">data =</span> development) <span class="sc">|&gt;</span></span>
@@ -436,7 +436,7 @@ criterion here is Brier score for both searches, independent of the
 candidate loss rule.</p>
 <div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>config <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
 <span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>  <span class="at">strategy =</span> <span class="st">&quot;joint&quot;</span>,</span>
-<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>  <span class="at">selection_prop =</span> .<span class="dv">3</span>,</span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>  <span class="at">selection_prop =</span> <span class="fl">.3</span>,</span>
 <span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a>  <span class="at">model =</span> <span class="fu">list</span>(<span class="at">method =</span> <span class="st">&quot;grid&quot;</span>, <span class="at">grid =</span> <span class="fu">data.frame</span>(<span class="at">degree =</span> <span class="fu">c</span>(<span class="dv">1</span><span class="dt">L</span>, <span class="dv">2</span><span class="dt">L</span>)),</span>
 <span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>               <span class="at">resamples =</span> folds, <span class="at">primary_metric =</span> yardstick<span class="sc">::</span>brier_class),</span>
 <span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>  <span class="at">calibration =</span> <span class="fu">list</span>(<span class="at">method =</span> <span class="st">&quot;grid&quot;</span>,</span>
@@ -452,7 +452,7 @@ candidate loss rule.</p>
 <span id="cb2-16"><a href="#cb2-16" tabindex="-1"></a><span class="co">#&gt; [1] &quot;brier&quot;</span></span>
 <span id="cb2-17"><a href="#cb2-17" tabindex="-1"></a>choices<span class="sc">$</span>models<span class="sc">$</span>Inductive1<span class="sc">$</span>selected</span>
 <span id="cb2-18"><a href="#cb2-18" tabindex="-1"></a><span class="co">#&gt; $degree</span></span>
-<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a><span class="co">#&gt; [1] 1</span></span>
+<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a><span class="co">#&gt; [1] 2</span></span>
 <span id="cb2-20"><a href="#cb2-20" tabindex="-1"></a><span class="fu">c</span>(<span class="at">selection_rows =</span> <span class="fu">length</span>(choices<span class="sc">$</span>calibration<span class="sc">$</span>selection_rows),</span>
 <span id="cb2-21"><a href="#cb2-21" tabindex="-1"></a>  <span class="at">final_fit_rows =</span> <span class="fu">length</span>(choices<span class="sc">$</span>calibration<span class="sc">$</span>final_rows))</span>
 <span id="cb2-22"><a href="#cb2-22" tabindex="-1"></a><span class="co">#&gt; selection_rows final_fit_rows </span></span>
@@ -525,11 +525,15 @@ joint search still scores the complete calibrated procedure.</p>
 at a time. Only complete valid candidates inform the next Gaussian
 process; failed, dropped and repeated proposals still spend iteration
 budget and count toward <code>no_improve</code>.
-<code>uncertain = Inf</code> and saved predictions are required.
-Elapsed-time limits are checked between complete steps. With calibration
-Bayes tuning, also supply its <code>param_info</code>, resamples and one
-of <code>selection_prop</code> or <code>selection_split</code>, just as
-for Grid selection.</p>
+<code>uncertain = Inf</code> and saved predictions are required. Without
+<code>control</code>, the search uses
+<code>tune::control_bayes(save_pred = TRUE)</code> with a seed drawn
+under the constructor’s <code>seed</code>, so the same <code>seed</code>
+repeats the search in a new session. Elapsed-time limits are checked
+between complete steps. With calibration Bayes tuning, also supply its
+<code>param_info</code>, resamples and one of
+<code>selection_prop</code> or <code>selection_split</code>, just as for
+Grid selection.</p>
 </div>
 <div id="outer-resampling-and-final-assessment" class="section level2">
 <h2>Outer resampling and final assessment</h2>
@@ -549,17 +553,28 @@ before resampling.</p>
 <span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a><span class="co">#&gt; # A tibble: 2 × 6</span></span>
 <span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a><span class="co">#&gt;   .metric     .estimator  mean     n std_err .config        </span></span>
 <span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a><span class="co">#&gt;   &lt;chr&gt;       &lt;chr&gt;      &lt;dbl&gt; &lt;int&gt;   &lt;dbl&gt; &lt;chr&gt;          </span></span>
-<span id="cb5-13"><a href="#cb5-13" tabindex="-1"></a><span class="co">#&gt; 1 brier_class binary     0.246     2 0.00503 pre0_mod0_post0</span></span>
-<span id="cb5-14"><a href="#cb5-14" tabindex="-1"></a><span class="co">#&gt; 2 mn_log_loss binary     0.687     2 0.0118  pre0_mod0_post0</span></span>
+<span id="cb5-13"><a href="#cb5-13" tabindex="-1"></a><span class="co">#&gt; 1 brier_class binary     0.248     2 0.00144 pre0_mod0_post0</span></span>
+<span id="cb5-14"><a href="#cb5-14" tabindex="-1"></a><span class="co">#&gt; 2 mn_log_loss binary     0.690     2 0.00291 pre0_mod0_post0</span></span>
 <span id="cb5-15"><a href="#cb5-15" tabindex="-1"></a>tune<span class="sc">::</span><span class="fu">collect_notes</span>(evaluation)</span>
 <span id="cb5-16"><a href="#cb5-16" tabindex="-1"></a><span class="co">#&gt; # A tibble: 0 × 5</span></span>
 <span id="cb5-17"><a href="#cb5-17" tabindex="-1"></a><span class="co">#&gt; # ℹ 5 variables: id &lt;chr&gt;, location &lt;chr&gt;, type &lt;chr&gt;, note &lt;chr&gt;, trace &lt;list&gt;</span></span></code></pre></div>
 <p>Review notes as well as metrics: a summary over only successful folds
 is not a complete evaluation. Fix failed folds before comparing
-procedures. For parallel outer resampling, make sure workers load
-<code>vennabers</code> and the required engine namespaces. Inner search
-parallelism is disabled. Seed outer plans separately from the
-constructor’s local <code>seed</code>.</p>
+procedures. <code>collect_notes()</code> and tune’s “There were issues”
+summary cover only the outer fits. The inner searches print nothing and
+keep their own notes in each fit’s tuning record, for example
+<code>tune::collect_notes(venn_abers_tuning(joint_fit)$calibration$native)</code>;
+to see them for an outer fold, return that record from a
+<code>control_resamples(extract = ...)</code> function. A search
+<code>control</code> with <code>verbose = TRUE</code> (or
+<code>verbose_iter = TRUE</code> for Bayes) prints tune’s progress for
+that search as usual. For parallel outer resampling, make sure workers
+load <code>vennabers</code> and the required engine namespaces. Inner
+search parallelism is disabled. Seed outer plans separately from the
+constructor’s local <code>seed</code>. To debug an odd fold, refit its
+analysis rows with <code>fit()</code>: with the same <code>seed</code>,
+the fit equals the one inside <code>fit_resamples()</code>, whatever RNG
+kind your session or tune uses.</p>
 <p>Here we preselect the joint Grid specification for demonstration. In
 an application, compare candidate procedures using the outer results,
 freeze that choice, and only then evaluate once on the held-out
@@ -619,12 +634,7 @@ training, ensembles and full-model transfer multiply the work.</p>
 <p>Runnable larger examples are installed with the package:</p>
 <div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="fu">system.file</span>(<span class="st">&quot;examples&quot;</span>, <span class="fu">c</span>(<span class="st">&quot;regression-grid.R&quot;</span>, <span class="st">&quot;shared-multiclass-grid.R&quot;</span>,</span>
 <span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>  <span class="st">&quot;pairwise-grid.R&quot;</span>, <span class="st">&quot;postprocessing-grid.R&quot;</span>, <span class="st">&quot;postprocessing-bayes.R&quot;</span>),</span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>  <span class="at">package =</span> <span class="st">&quot;vennabers&quot;</span>)</span>
-<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a><span class="co">#&gt; [1] &quot;/private/var/folders/l3/9xz3dcxx2879v30qp8ptbjbw0000gn/T/RtmpvnFk7g/Rinst133fd6963e948/vennabers/examples/regression-grid.R&quot;       </span></span>
-<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="co">#&gt; [2] &quot;/private/var/folders/l3/9xz3dcxx2879v30qp8ptbjbw0000gn/T/RtmpvnFk7g/Rinst133fd6963e948/vennabers/examples/shared-multiclass-grid.R&quot;</span></span>
-<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a><span class="co">#&gt; [3] &quot;/private/var/folders/l3/9xz3dcxx2879v30qp8ptbjbw0000gn/T/RtmpvnFk7g/Rinst133fd6963e948/vennabers/examples/pairwise-grid.R&quot;         </span></span>
-<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a><span class="co">#&gt; [4] &quot;/private/var/folders/l3/9xz3dcxx2879v30qp8ptbjbw0000gn/T/RtmpvnFk7g/Rinst133fd6963e948/vennabers/examples/postprocessing-grid.R&quot;   </span></span>
-<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a><span class="co">#&gt; [5] &quot;/private/var/folders/l3/9xz3dcxx2879v30qp8ptbjbw0000gn/T/RtmpvnFk7g/Rinst133fd6963e948/vennabers/examples/postprocessing-bayes.R&quot;</span></span></code></pre></div>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>  <span class="at">package =</span> <span class="st">&quot;vennabers&quot;</span>)</span></code></pre></div>
 <p>For an already fixed classifier, a loss-only Log/Brier comparison
 does not need automatic tuning or a refit: predict both losses on
 separate validation rows, choose there, then pass the chosen

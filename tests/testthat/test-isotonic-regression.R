@@ -35,7 +35,7 @@ testthat::test_that("numeric isotonic holdout preserves tie weights and interpol
   testthat::expect_identical(details$prediction, predict(fit, new))
   testthat::expect_identical(names(venn_abers_details(fit, new[FALSE, , drop = FALSE])$details), names(details$details))
   testthat::expect_equal(predict(state$models[[1L]], new[1L, , drop = FALSE])$.pred, expected[1L])
-  testthat::expect_error(predict(fit, new, type = "pred_int"), "type")
+  testthat::expect_error(predict(fit, new, type = "pred_int"), "`type` must be one of: numeric.", fixed = TRUE)
   flat <- d; flat$truth[7:12] <- 12
   flat_fit <- generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), flat)
   testthat::expect_equal(predict(workflows::extract_fit_engine(flat_fit)$models[[1L]], new)$.pred,

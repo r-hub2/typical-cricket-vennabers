@@ -4,6 +4,14 @@
                           classification) {
   regression <- is.null(classes)
   expected <- if (regression) ".pred" else paste0(".pred_", classes)
+  # Rows without a base prediction are not scored, as in yardstick and tune.
+  if (is.data.frame(predictions) && ncol(predictions) && nrow(predictions) == length(truth)) {
+    usable <- !.missing_rows(predictions)
+    if (any(usable) && !all(usable)) {
+      predictions <- predictions[usable, , drop = FALSE]
+      truth <- truth[usable]
+    }
+  }
   if (!is.data.frame(predictions) || nrow(predictions) != length(truth) ||
       !identical(sort(names(predictions)), sort(expected)) ||
       !all(vapply(predictions, function(x) is.numeric(x) && length(x) == length(truth) &&

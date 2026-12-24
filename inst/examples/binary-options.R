@@ -57,5 +57,5 @@ local({
   }
 })
 # Classes use the combined probability with TRUE at .5, never a fold vote.
-# Fold details concern new observations; there is no aggregate Cross interval.
+# Fold details concern new observations; there are no aggregate Cross bounds.
 # No improvement in test scores or perfect Cross calibration is promised.

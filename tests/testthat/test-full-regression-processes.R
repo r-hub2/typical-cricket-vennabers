@@ -1,20 +1,23 @@
-testthat::test_that("full-regression-processes", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
-source("helper-helpers.R")
-packages <- c("workflows", "parsnip", "recipes", "rsample")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
+source("helper-helpers.R", local = TRUE)
+
+testthat::test_that("full-regression-processes", {
+  skip_if_no_integration()
   example <- new.env()
   sys.source(system.file("examples", "full-regression-workflow.R", package = "vennabers"), example)
-  error <- function(expr) stopifnot(inherits(tryCatch(force(expr), error = identity), "error"))
+  error <- function(expr, text) {
+    e <- tryCatch(force(expr), error = identity)
+    stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
+  }
   snapshot <- function(fit, new, schema) lapply(c(0L, 1L, 7L), function(n) {
     x <- new[seq_len(n), , drop = FALSE]
     native <- list(prediction = predict(fit, x), details = venn_abers_details(fit, x))
     list(native = native, decoded = lapply(native, venn_abers_decode, schema = schema))
   })
-  saved <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile(fileext = ".log")
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
-  workers <- worker_replay_available()
+  saved <- tempfile(fileext = ".rds")
+  on.exit(unlink(saved), add = TRUE)
+  workers <- packages_available("tune", "yardstick", "future")
   for (method in c("inductive", "cross")) for (outcome in c(".pred", ".row", "id")) {
     case <- example$examples[[method]]
     raw <- example$data; names(raw)[3L] <- outcome
@@ -42,10 +45,13 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
     stopifnot(identical(decoded_rows$truth, raw[[outcome]][91:120]),
       identical(decoded_rows$identity$.row, 91:120), identical(decoded_rows$outcome, outcome))
     foreign <- venn_abers_schema(data.frame(x = 1:6, other = as.double(1:6)), "other")
-    error(venn_abers_decode(native, foreign))
+    error(venn_abers_decode(native, foreign), "Object is bound to a different schema.")
     bad <- new; attr(bad, "vennabers_schema") <- foreign
-    for (input in list(bad, new[-1L], setNames(new, c("unknown", names(new)[2L])))) {
-      error(predict(fit, input)); error(venn_abers_details(fit, input))
+    wrong_columns <- "New data must contain the schema's encoded predictor columns and no others"
+    for (rejected in list(list(bad, "Object is bound to a different schema."), list(new[-1L], wrong_columns),
+                          list(setNames(new, c("unknown", names(new)[2L])), wrong_columns))) {
+      error(predict(fit, rejected[[1L]]), rejected[[2L]])
+      error(venn_abers_details(fit, rejected[[1L]]), rejected[[2L]])
     }
     # The shipped evaluation belongs to the example's own outcome name.
     replay <- workers && outcome == ".pred"
@@ -53,8 +59,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
       expected = snapshot(fit, new, schema), replay = if (replay) list(model = case$model, outer = case$outer,
         evaluation = case$evaluation, schema = case$schema,
         new = case$assessment[setdiff(names(case$assessment), case$schema$encoded_outcome)])), saved)
-    writeLines(c(
-      paste0('.libPaths(', paste(deparse(.libPaths()), collapse = ''), ')'), 'library(vennabers)',
+    run_vennabers_process(c(
       paste0('s <- readRDS(', deparse(saved), ')'),
       'trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected model fit")), print = FALSE)',
       'trace("prep.recipe", where = asNamespace("recipes"), tracer = quote(stop("Unexpected preprocessing")), print = FALSE)',
@@ -63,11 +68,9 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
       '  identical(names(workflows::extract_fit_engine(s$fit)$models), "Full1"))',
       if (replay) worker_replay("yardstick::metric_set(yardstick::rmse, yardstick::mae)", c("vennabers", "stats"),
         c(workflows = "fit.workflow", recipes = "prep.recipe", vennabers = "venn_abers_regression"))
-    ), script)
-    status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-    if (status != 0L) stop(paste(readLines(log), collapse = "\n"))
+    ))
   }
-})
 
+  skip_if_no_packages("tune", "yardstick", "future")
   testthat::expect_true(TRUE)
 })

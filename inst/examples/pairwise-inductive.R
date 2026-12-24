@@ -1,5 +1,5 @@
 # Separate binary training with matching Inductive calibration, at fixed settings.
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 packages <- c("vennabers", "parsnip", "workflows", "recipes", "rsample")
 if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
   library(vennabers)

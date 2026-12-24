@@ -1,10 +1,9 @@
-testthat::test_that("multiclass-workflow", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
-source("helper-helpers.R")
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
+source("helper-helpers.R", local = TRUE)
 
-if (all(vapply(c("parsnip", "workflows", "rsample", "nnet"),
-               requireNamespace, logical(1), quietly = TRUE))) {
+testthat::test_that("multinomial workflows match the manual multiclass calibrator", {
+  skip_if_no_integration("nnet")
   # Both explicit multiclass contracts use the same fitted model and holdout.
   data <- iris
   names(data)[5L] <- "truth"
@@ -30,10 +29,12 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "nnet"),
     stopifnot(max(abs(as.matrix(predict(fit, data, type = "prob")) -
                        predict(manual, probabilities(data)))) <= 1e-10)
   }
-}
 
-if (all(vapply(c("parsnip", "workflows", "rsample", "recipes"),
-               requireNamespace, logical(1), quietly = TRUE))) {
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("multiclass-workflow", {
+  skip_if_no_integration()
   error <- function(expr, text) {
     result <- tryCatch(force(expr), error = identity)
     stopifnot(inherits(result, "error"), grepl(text, conditionMessage(result), fixed = TRUE))
@@ -66,7 +67,7 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "recipes"),
     if (object$output == "tolerance") p <- p * (1 + 5e-9)
     p[rev(seq_along(p))]
   }
-  register_reference_engine("va_multi", "classification", "multi_fit", "multi_prob", "prob")
+  register_reference_engine("va_multi", "classification", multi_fit, multi_prob, "prob")
   spec <- parsnip::new_model_spec("va_multi", args = list(), eng_args = NULL,
                                   mode = "classification", method = NULL, engine = "reference")
   probabilities <- function(model, data) {
@@ -169,23 +170,30 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "recipes"),
     for (name in c("class", ".pred_yes")) {
       bad <- data
       levels(bad$truth)[1L] <- name
-      error(generics::fit(calibrated_workflow(base, "truth", classification = method), bad), name)
+      error(generics::fit(calibrated_workflow(base, "truth", classification = method), bad), paste0("Class '", name,
+        "' is reserved for native predictions"))
       rec <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ ., bad)) |>
         workflows::add_model(spec)
-      error(calibrated_workflow(rec, "truth", classification = method), name)
+      error(calibrated_workflow(rec, "truth", classification = method), paste0("Class '", name,
+        "' is reserved for native predictions"))
     }
-    error(calibrated_workflow(base, "truth", classification = method, event_level = "first"), "event_level")
+    error(calibrated_workflow(base, "truth", classification = method, event_level = "first"),
+      "`event_level` requires classification = 'binary'.")
     held <- which(data$truth == classes[1L])
     plan <- rsample::make_splits(list(analysis = setdiff(1:120, held), assessment = held), data)
-    message <- error(generics::fit(calibrated_workflow(base, "truth", classification = method, splits = plan), data), "missing")
+    message <- error(generics::fit(calibrated_workflow(base, "truth", classification = method, splits = plan), data),
+      "Every class in `truth` must be observed in the calibration set")
     p <- as.matrix(data[held, paste0("p", seq_along(classes))])
     colnames(p) <- classes
-    stopifnot(identical(message, error(venn_abers(data$truth[held], p, method = method), "missing")))
+    stopifnot(identical(message, error(venn_abers(data$truth[held], p, method = method),
+      "Every class in `truth` must be observed in the calibration set")))
     absent <- data[data$truth != classes[1L], ]
-    error(generics::fit(calibrated_workflow(base, "truth", classification = method), absent), "all classes")
+    error(generics::fit(calibrated_workflow(base, "truth", classification = method), absent),
+      "Outcome 'truth' must contain all classes in the development data.")
     foreign <- data
     foreign$x <- -foreign$x
-    error(generics::fit(calibrated_workflow(base, "truth", classification = method, splits = plan), foreign), "binding")
+    error(generics::fit(calibrated_workflow(base, "truth", classification = method, splits = plan), foreign),
+      "Split data binding does not match the local selected raw data")
     stopifnot(audit$fits == before)
     one_class <- which(data$truth == classes[1L])[1:4]
     plan <- rsample::make_splits(list(analysis = one_class, assessment = setdiff(1:120, one_class)), data)
@@ -193,7 +201,8 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "recipes"),
           "Inductive1 base workflow training")
     for (output in c("missing", "duplicate", "unknown", "nonfinite", "nonnumeric", "range", "sum")) {
       bad <- workflows::update_model(base, parsnip::set_engine(spec, "reference", output = output))
-      error(generics::fit(calibrated_workflow(bad, "truth", classification = method, seed = 32), data), "probabilit")
+      error(generics::fit(calibrated_workflow(bad, "truth", classification = method, seed = 32), data),
+        "Inductive1 base workflow must return finite probabilities for original classes 'z'")
     }
     # Within-tolerance row sums are normalized before calibration and prediction.
     near <- data
@@ -214,9 +223,8 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "recipes"),
                 all(predict(fit, tied, type = "class", loss = loss)$.pred_class == "a b"))
     }
   }
-}
 
-if (exists("multi_fit") && all(vapply(c("tune", "yardstick"), requireNamespace, logical(1), quietly = TRUE))) {
+  skip_if_no_integration("tune", "yardstick")
   example <- new.env()
   sys.source(system.file("examples", "calibrated-resampling.R", package = "vennabers"), example)
   check <- example$check_evaluation
@@ -308,7 +316,7 @@ if (exists("multi_fit") && all(vapply(c("tune", "yardstick"), requireNamespace, 
     failed_base <- workflows::update_model(base, parsnip::set_engine(spec, "reference", fail = TRUE))
     failed <- suppressWarnings(run(calibrated_workflow(failed_base, "truth", classification = method, seed = 32), make_outer(data)))
     stopifnot(nrow(tune::collect_notes(failed)) == 1L)
-    error(check(failed, make_outer(data), classification = method), "")
+    error(check(failed, make_outer(data), classification = method), "nrow(notes) == 0L")
   }
   # Metric conventions affect scoring only, including the two-column matrix.
   for (k in 2:4) {
@@ -321,7 +329,6 @@ if (exists("multi_fit") && all(vapply(c("tune", "yardstick"), requireNamespace, 
               abs(yardstick::brier_class_vec(truth, if (k == 2) p[, 1L] else p) - brier_score(truth, p) / 2) <= 1e-10,
               identical(p, original))
   }
-}
 
   testthat::expect_true(TRUE)
 })

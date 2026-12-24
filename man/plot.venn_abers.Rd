@@ -84,7 +84,8 @@ not describe the spread of an individual Cross prediction.
 
 Choosing both diagrams draws them in their own grid of panels and restores
 the previous graphical parameters on exit, also after errors. A single
-diagram uses the current layout. Fits without a stored calibration map
+diagram uses the current layout and keeps its coordinates, so only there can
+\code{points()} or \code{abline()} add to it. Fits without a stored calibration map
 (\code{knots}, \code{lower}, \code{upper}) are errors; refit them with
 vennabers 1.0.0.
 }
@@ -124,8 +125,14 @@ replaces the range: the table then holds its ends and the knots within.
 \code{workflows::extract_fit_engine(fit)} for a trained
 \code{\link{calibrated_workflow}}, draws the fit diagnosis of the stored
 Venn-Abers calibrator: binary, multiclass, or regression, inductive or
-Cross, as described above for that calibrator, with the same table. There is
-no method for the workflow itself. Postprocessing models (sigmoid, tailor,
+Cross, as described above for that calibrator, with the same table. So
+\code{plot(fit)} works for a \code{calibrate_workflow()} fit, while a trained
+\code{calibrated_workflow()} needs \code{plot(workflows::extract_fit_engine(fit))}.
+\code{plot(fit)} on the trained workflow itself fails with base R's error
+\code{"'x' is a list, but does not have components 'x' and 'y'"}: a trained
+\code{calibrated_workflow()} is a plain \code{workflows} workflow, and
+vennabers registers no \code{plot()} method for a class it does not own.
+Postprocessing models (sigmoid, tailor,
 isotonic, or their ensembles) are source models before the calibrator: the
 map shows the calibrator over their output, not the postprocessing step.
 

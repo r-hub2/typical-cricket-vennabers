@@ -1,6 +1,6 @@
 testthat::test_that("cross-venn-abers", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 # Unequal folds with distinct model columns, from the pinned Python reference.
 truth <- c(0, 1, 0, 0, 1, 0, 1, 1)
@@ -47,7 +47,8 @@ for (y in list(c(FALSE, TRUE), c(0L, 1L), c(0, 1))) {
   }
 }
 literal <- cross_venn_abers(c(0, 1), c(0, 1), c(" A", "A"))
-expect_error(stats::predict(literal, cbind(A = .5, a = .5)), "newdata")
+expect_error(stats::predict(literal, cbind(A = .5, a = .5)),
+  "`newdata` column names must be non-empty, unique, and match the fitted fold IDs.")
 
 invalid_truth <- list(NULL, numeric(), "0", factor(0), list(0), 0i,
                       NA, NaN, Inf, -Inf, -1, .5, 2, matrix(0), array(0, c(1, 1, 1)))
@@ -59,16 +60,24 @@ invalid_fold <- list(NULL, character(), factor(c("A", "B")), c(TRUE, FALSE),
                      c(1, -1), c(1, 1.5), matrix(c(1, 2)), array(c(1, 2), c(1, 1, 2)),
                      "A", c("A", "A"), c("A", "B", "C"))
 for (bad in invalid_truth) {
-  expect_error(cross_venn_abers(bad, c(.1, .9), c("A", "B")), "truth")
+  expect_error(cross_venn_abers(bad, c(.1, .9), c("A", "B")), "`truth` must be")
 }
 for (bad in invalid_probability) {
-  expect_error(cross_venn_abers(c(0, 1), bad, c("A", "B")), "probability")
+  expect_error(cross_venn_abers(c(0, 1), bad, c("A", "B")), "`probability`")
 }
 for (bad in invalid_fold) {
-  expect_error(cross_venn_abers(c(0, 1), c(.1, .9), bad), "fold")
+  expect_error(cross_venn_abers(c(0, 1), c(.1, .9), bad), "`fold`")
 }
-expect_error(cross_venn_abers(truth, probability[-1], fold), "probability")
-expect_error(cross_venn_abers(truth, probability, fold, loss = "log"), "loss")
+# Distinct numbers whose text forms coincide would merge into one fold.
+collapsing <- c(1e17, 1e17 + 16)
+stopifnot(collapsing[1] != collapsing[2], identical(as.character(collapsing), rep("1e+17", 2)))
+expect_error(cross_venn_abers(c(0, 1), c(.1, .9), collapsing),
+  "`fold` numeric IDs that differ share the text label '1e+17', so their folds would merge.")
+expect_error(cross_venn_abers(c(0, 1, 0, 1, 0, 1), c(.1, .8, .2, .9, .3, .7),
+                              rep(c(collapsing, 1), each = 2)), "character fold labels")
+expect_error(cross_venn_abers(truth, probability[-1], fold), "`probability` must have the same length as `truth`.")
+# R names the unused argument, whatever the language of its message.
+expect_error(cross_venn_abers(truth, probability, fold, loss = "log"), "(loss = \"log\")")
 stopifnot(identical(cross_venn_abers(truth, probability, fold, NULL), calibrator))
 
 invalid_newdata <- list(NULL, numeric(), c(.1, .9), list(A = .1, B = .9),
@@ -77,19 +86,20 @@ invalid_newdata <- list(NULL, numeric(), c(.1, .9), list(A = .1, B = .9),
                         unname(newdata), newdata[, "A", drop = FALSE],
                         cbind(newdata, extra = .5), matrix(numeric(), 4, 0))
 for (bad in invalid_newdata) {
-  expect_error(stats::predict(calibrator, bad), "newdata")
+  expect_error(stats::predict(calibrator, bad), "`newdata`")
 }
 for (names in list(c("A", "A"), c("A", ""), c("A", NA), c("A", "C"), c("a", "B"))) {
-  expect_error(stats::predict(calibrator, `colnames<-`(newdata, names)), "newdata")
+  expect_error(stats::predict(calibrator, `colnames<-`(newdata, names)),
+    "`newdata` column names must be non-empty, unique, and match the fitted fold IDs.")
 }
 for (value in c(NA_real_, NaN, Inf, -Inf, -.1, 1.1)) {
   bad <- newdata
   bad[3, 2] <- value
-  expect_error(stats::predict(calibrator, bad), "newdata")
+  expect_error(stats::predict(calibrator, bad), "`newdata` must be a numeric matrix of finite values between 0 and 1.")
 }
 stopifnot(identical(stats::predict(calibrator, newdata, loss = "log"), actual))
-expect_error(stats::predict(calibrator, newdata, loss = "unknown"), "loss")
-expect_error(stats::predict(calibrator, newdata, NULL), "...")
+expect_error(stats::predict(calibrator, newdata, loss = "unknown"), "`loss` must be one of: log, brier.")
+expect_error(stats::predict(calibrator, newdata, NULL), "`...` must be empty; unsupported prediction argument.")
 
 three_folds <- cross_venn_abers(c(0, 1, 0, 1, 0, 1), c(.1, .8, .2, .9, .3, .7),
                                rep(c("A", "B", "C"), each = 2))

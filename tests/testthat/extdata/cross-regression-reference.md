@@ -8,20 +8,20 @@ The fixture generator uses the same pinned **IVAR components** documented in
 `math.fsum` of points, lower bounds and upper bounds, each divided by fold count.
 No fold-size weighting, pooling or second point merger enters the expectations.
 
-`tools/generate-regression-fixtures.py` regenerates both IVAR and CVAR evidence
-with the pinned checkout's `src` on `PYTHONPATH`. It verifies upstream commit
+`tools/generate-regression-fixtures.py` in the source repository regenerates
+both IVAR and CVAR evidence with the pinned checkout's `src` on `PYTHONPATH`
+(command in [regression-reference.md](regression-reference.md)). It verifies upstream commit
 `0e7b4bc575ce230134576ba1c76688d46bf99ac7`, version 1.5.4, and source module
 SHA-256 `ea7816e8832eef3f0fa129d2bb80dffae4efcb785f37f083fc087136edb720a5`.
 The Cross environment JSON records actual Python/dependency versions, seed,
-reference method, counts, and SHA-256 hashes of the four CSV files.
+reference method, counts, the generator, and SHA-256 hashes of the four CSV files.
 Normal tests use only the installed R package and saved data, without Python
 or networking.
 
-Generator version: `cbd2729:tools/generate-regression-fixtures.py` in this
-repository's Git history. The Cross CSVs are unchanged from
-`cbd2729:inst/extdata`; their exact hashes are recorded in
-`cross-regression-environment.json`. The generator is currently git-ignored;
-restoring reproducible release tooling belongs to ticket 19.
+In the recorded environment the generator reproduces the four stored Cross
+CSVs byte for byte; their exact hashes are recorded in
+`cross-regression-environment.json`. `tools/RELEASE.md` ("Parity fixture generators (1.x)") describes the full
+rerun and the review of a new reference release.
 
 There are 80 cases: four deterministic and 16 random cases (seed 20260908),
 each in ordinary, small, large and shifted outcome scales. They contain 220
@@ -51,7 +51,11 @@ the direct Python lower scan has known tie, ordering and exterior-score defects.
 Direct Python points/bounds are retained in the predictions CSV: 1,243 valid
 rows are compared directly, and 297 defective rows remain visible. Every row
 is checked against the valid IVAR component result. Undefined zero-weight
-reference mergers use the agreed finite midpoint, never a reference NaN.
+reference mergers use the agreed finite midpoint, never a reference NaN. In
+the 31 stored fold rows whose bounds equal `a` and `b` exactly, the direct
+Python point is NaN; with roundoff in its endpoints the reference returns an
+endpoint or a roundoff-weighted mix instead (see `regression-reference.md`,
+including the fixture-maintenance warning on near-zero single weights).
 
 Installed R contract tests independently distinguish equal weighting from size
 weighting and pooling, and averaging completed points from merging averaged

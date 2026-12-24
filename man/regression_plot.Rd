@@ -35,7 +35,8 @@ zero, titled \code{"Residuals vs predicted"}.
 The pairs are drawn as points, without a smoother. Choosing both diagrams
 draws them in this order, one above the other over the same predictions, in
 their own grid, and restores the previous graphical parameters on exit, also
-after errors.
+after errors. Only a single diagram keeps its coordinates for \code{points()}
+or \code{abline()}.
 
 Invalid pairs are errors; there is no \code{na.rm}. The graphic describes
 the evaluation pairs given and makes no statement about the Venn-Abers

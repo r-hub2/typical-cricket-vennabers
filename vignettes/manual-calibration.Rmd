@@ -128,7 +128,7 @@ head(cross_details$folds)
 
 The input is a **named matrix**, one column per retained fold model. Columns
 match fold IDs by name; rows match by position. The default output contains
-only `probability`. There is no aggregate classification interval.
+only `probability`. There are no aggregate classification bounds.
 
 With log loss, Cross combines geometric means of the fold endpoints, rather
 than averaging fold point probabilities. With `loss = "brier"`, it averages
@@ -179,8 +179,9 @@ c(brier = brier_score(new_truth, predict(ovo, new_p)),
 
 Score the **final class matrix**, not pair diagnostics. Multiclass Brier scores
 sum squared errors across classes before averaging observations; their scale
-differs from the binary event-only score. Exact class ties select the first
-factor level. Diagnostic bounds describe binary subproblems, not multiclass
+differs from the binary event-only score. Class ties select the first factor
+level among bitwise-equal maximum probabilities; classes tied as exact
+fractions can differ in the last bit and then resolve to any of them. Diagnostic bounds describe binary subproblems, not multiclass
 confidence intervals. `venn_abers_one_hot()` turns class decisions into a 0/1
 matrix with one column per class; the installed example `one-hot-classes.R`
 covers binary decisions, ties and missing values.

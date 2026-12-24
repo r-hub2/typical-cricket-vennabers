@@ -1,11 +1,5 @@
 # Optional integration packages are checked at the call that needs them, with
-# the minimum versions declared in DESCRIPTION Suggests.
-declared_minimum <- function(package) {
-  suggests <- trimws(strsplit(utils::packageDescription("vennabers")$Suggests, ",")[[1L]])
-  entry <- suggests[sub("[[:space:]]*[(].*", "", suggests) == package]
-  sub(".*>=[[:space:]]*([^)[:space:]]+).*", "\\1", entry)
-}
-
+# the minimum versions declared in DESCRIPTION Suggests (declared_minimum()).
 integration <- c("parsnip", "workflows", "hardhat", "rsample", "recipes", "rlang",
                  "tibble", "withr", "generics", "tidyselect")
 
@@ -18,7 +12,7 @@ local_outdated <- function(package, env = parent.frame()) {
 }
 
 testthat::test_that("tuning names an outdated tune, dials or yardstick at construction and fit", {
-  for (pkg in c(integration, "tune", "dials", "yardstick")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "dials", "yardstick")
   data <- data.frame(x = rep(seq(-2, 2, length.out = 20), 3),
                      truth = factor(rep(c("yes", "no", "yes"), each = 20)))
   base <- workflows::workflow() |>
@@ -45,7 +39,7 @@ testthat::test_that("tuning names an outdated tune, dials or yardstick at constr
 })
 
 testthat::test_that("workflow entry points name an outdated integration package", {
-  for (pkg in integration) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration()
   data <- data.frame(x = sin(1:80), truth = factor(rep(c("yes", "no", "no", "yes"), 20)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -65,7 +59,7 @@ testthat::test_that("workflow entry points name an outdated integration package"
 })
 
 testthat::test_that("Tailor postprocessing names an outdated tailor or probably; Sigmoid needs neither", {
-  for (pkg in c(integration, "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   data <- data.frame(x = sin(seq_len(160)), truth = factor(rep(c("yes", "no", "no", "yes"), 40)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
@@ -85,13 +79,127 @@ testthat::test_that("Tailor postprocessing names an outdated tailor or probably;
 })
 
 testthat::test_that("skip_if_no_integration() skips below a declared minimum and runs otherwise", {
-  for (pkg in c(integration, "tune")) testthat::skip_if_not_installed(pkg)
+  for (pkg in c(integration, "tune", "dials", "yardstick", "tailor")) testthat::skip_if_not_installed(pkg, declared_minimum(pkg))
   # In the full environment the shared test guard must not skip.
   testthat::expect_no_condition(skip_if_no_integration("tune"), class = "skip")
-  for (package in c("recipes", "tidyselect", "tune")) local({
+  for (package in c("recipes", "tidyselect", "tune", "dials", "yardstick", "tailor")) local({
     local_outdated(package)
     testthat::expect_condition(skip_if_no_integration("tune"), declared_minimum(package), class = "skip")
   })
   local_outdated("tune")
   testthat::expect_no_condition(skip_if_no_integration(), class = "skip")
+})
+
+testthat::test_that("test guards skip missing and outdated packages by their DESCRIPTION minimum", {
+  testthat::expect_null(declared_minimum("nnet"))
+  testthat::expect_identical(declared_minimum("future"), "1.67.0")
+  testthat::expect_condition(skip_if_no_packages("vennabersAbsent"), "vennabersAbsent", class = "skip")
+  testthat::expect_false(packages_available("vennabersAbsent"))
+  testthat::expect_true(packages_available("stats"))
+  skip_if_no_packages("future")
+  local_outdated("future")
+  testthat::expect_condition(skip_if_no_packages("future"), declared_minimum("future"), class = "skip")
+  testthat::expect_false(packages_available("stats", "future"))
+})
+
+# The core CI job installs rlang and withr as dependencies of its check tools,
+# so running the core there cannot show that it needs them. This walk of the
+# call graph can: from `roots` it lists the functions with `pkg::name` of an
+# optional package before a top-level call to .integration_packages(). A guard
+# inside a condition does not count. Names in strings, as in
+# getFromNamespace(), stay unseen.
+unguarded_optional <- function(functions, roots) {
+  base <- tools::standard_package_names()$base
+  guarded_code <- function(f) {
+    statements <- if (is.call(body(f)) && identical(body(f)[[1L]], quote(`{`))) as.list(body(f))[-1L] else list(body(f))
+    guard <- match(TRUE, vapply(statements, identical, logical(1), quote(.integration_packages())))
+    as.call(c(quote(`{`), unname(as.list(formals(f))), if (is.na(guard)) statements else statements[seq_len(guard - 1L)]))
+  }
+  # Packages in `pkg::name` and `pkg:::name`, and the methods behind UseMethod().
+  collect <- function(code) {
+    if (!is.call(code) && !is.pairlist(code)) return(NULL)
+    if (is.call(code) && (identical(code[[1L]], quote(`::`)) || identical(code[[1L]], quote(`:::`)))) {
+      return(list(packages = as.character(code[[2L]])))
+    }
+    found <- if (is.call(code) && identical(code[[1L]], quote(UseMethod))) list(list(generics = code[[2L]]))
+    found <- c(found, lapply(as.list(code), function(part) if (!identical(part, quote(expr = ))) collect(part)))
+    list(packages = unlist(lapply(found, `[[`, "packages")), generics = unlist(lapply(found, `[[`, "generics")))
+  }
+  reached <- queue <- intersect(roots, names(functions))
+  result <- character()
+  while (length(queue)) {
+    name <- queue[[1L]]
+    code <- guarded_code(functions[[name]])
+    found <- collect(code)
+    packages <- setdiff(found$packages, base)
+    if (length(packages)) result[[name]] <- toString(sort(packages))
+    methods <- unlist(lapply(found$generics, function(g) names(functions)[startsWith(names(functions), paste0(g, "."))]))
+    called <- setdiff(intersect(c(all.names(code), methods), names(functions)), reached)
+    reached <- c(reached, called)
+    queue <- c(queue[-1L], called)
+  }
+  result
+}
+
+testthat::test_that("unguarded_optional() finds direct, indirect, early and conditional uses", {
+  functions <- list(
+    direct = function(x) rlang::is_call(x),
+    indirect = function(x) lapply(x, helper),
+    helper = function(x) withr:::defer(x),
+    default = function(x = withr::defer()) x,
+    early = function(x) { rlang::sym(x); .integration_packages(); tune::tune() },
+    conditional = function(x) { if (x) .integration_packages(); rlang::sym(x) },
+    guarded = function(x) { .integration_packages(); helper(x) },
+    dispatch = function(x) UseMethod("dispatch"),
+    dispatch.thing = function(x) rlang::sym(x),
+    base = function(x, ...) stats::median(x[, 1L], ...))
+  found <- function(root) unguarded_optional(functions, root)
+  testthat::expect_identical(found("direct"), c(direct = "rlang"))
+  testthat::expect_identical(found("indirect"), c(helper = "withr"))
+  testthat::expect_identical(found("default"), c(default = "withr"))
+  testthat::expect_identical(found("early"), c(early = "rlang"))
+  testthat::expect_identical(found("conditional"), c(conditional = "rlang"))
+  testthat::expect_identical(found("dispatch"), c(dispatch.thing = "rlang"))
+  testthat::expect_identical(found(c("guarded", "base")), character())
+})
+
+testthat::test_that("the core names no optional package without a guard", {
+  testthat::skip_on_covr()  # covr rewrites the function bodies.
+  namespace <- asNamespace("vennabers")
+  functions <- Filter(is.function, mget(ls(namespace, all.names = TRUE), namespace))
+  # The load hooks register the models only when parsnip is loaded.
+  functions <- functions[names(functions) != ".register_vennabers"]
+  # Only parsnip or tune calls these, or they take a workflow fit. Everything
+  # else, also a new export or method, counts as core.
+  workflow_only <- c("fit_vennabers", "fit_vennabers_proxy", "predict_vennabers_class", "predict_vennabers_numeric",
+                     "predict_vennabers_prob", "venn_abers_tuning", "predict._vennabers_fit",
+                     "predict.vennabers_ensemble", "predict.vennabers_isotonic_workflow",
+                     "predict.vennabers_tailor_workflow", "predict.vennabers_workflow", "update.vennabers_grid")
+  # Columns: generic, class, method name, package of a delayed registration.
+  methods <- getNamespaceInfo(namespace, "S3methods")
+  # Methods on generics of an optional package run only with that package.
+  delayed <- !is.na(methods[, 4L])
+  entries <- c(".onLoad", ".onUnload", getNamespaceExports(namespace), methods[!delayed, 3L])
+  testthat::expect_identical(setdiff(workflow_only, entries), character())
+  testthat::expect_identical(unguarded_optional(functions, setdiff(entries, workflow_only)), character())
+})
+
+testthat::test_that("tests skip through the shared guards and never on another file's objects", {
+  # requireNamespace() turns a missing package into a pass, a skip without a
+  # minimum turns an outdated one into a failure, and exists() finds globals
+  # that other test files define.
+  files <- setdiff(list.files(testthat::test_path(), "[.]R$"), c("helper-helpers.R", "test-optional-packages.R"))
+  gated <- vapply(files, function(file) {
+    any(grepl("requireNamespace|skip_if_not_installed|\\bexists[(][\"'][^.]", readLines(testthat::test_path(file))))
+  }, logical(1))
+  testthat::expect_identical(files[gated], character())
+  # A block that runs a reduced variant must record it with a later skip.
+  unrecorded <- vapply(files, function(file) {
+    lines <- readLines(testthat::test_path(file))
+    reduced <- grep("packages_available[(]", lines)
+    ends <- grep("^[}][)]", lines)
+    skips <- grep("^  skip_if_no_packages[(]", lines)
+    any(vapply(reduced, function(line) !any(skips > line & skips < min(ends[ends > line])), logical(1)))
+  }, logical(1))
+  testthat::expect_identical(files[unrecorded], character())
 })

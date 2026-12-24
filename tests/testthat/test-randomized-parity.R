@@ -1,6 +1,6 @@
 testthat::test_that("randomized-parity", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 calibration_path <- file.path("extdata", "randomized-calibration.csv")
 prediction_path <- file.path("extdata", "randomized-predictions.csv")

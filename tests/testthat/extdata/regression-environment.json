@@ -23,6 +23,7 @@
   "direct_defect_rows": 337,
   "lower_reference": "Negated regression upper endpoint on reflected scores and negated lower-moderated targets",
   "point_reference": "Formula 6 on valid component endpoints; direct VennAbersCV merger also retained wherever valid",
+  "generator": "tools/generate-regression-fixtures.py",
   "fixture_sha256": {
     "regression-calibration.csv": "8a468eabc2cba93e363a09aaac4957ce2e949001a62eb77eb9ad89a713a8927f",
     "regression-options.csv": "e7202e99e1c6e8d0c64bd73b0560fb130f7052ec57122b712f8a6392685422af",

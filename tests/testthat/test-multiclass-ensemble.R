@@ -22,7 +22,7 @@ ensemble_multiclass_plan <- function(data) {
 ensemble_multiclass_unseen <- function(data) data[c("x", "z", "w")] + .01
 
 testthat::test_that("shared ensembles average vectors before binary VA and multiclass merging", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   for (k in 2:4) {
     d <- ensemble_multiclass_data(k); base <- ensemble_multiclass_base(d)
     unseen <- ensemble_multiclass_unseen(d)
@@ -97,7 +97,7 @@ testthat::test_that("shared ensembles average vectors before binary VA and multi
 })
 
 testthat::test_that("shared ensembles count complete fits and predictions and align every pair", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   original_fit <- getS3method("fit", "workflow", envir = asNamespace("generics"))
   original_predict <- getS3method("predict", "workflow", envir = asNamespace("stats"))
   original_tailor <- getS3method("predict", "tailor", envir = asNamespace("stats"))
@@ -111,7 +111,7 @@ testthat::test_that("shared ensembles count complete fits and predictions and al
     if (inherits(workflows::extract_spec_parsnip(object), "vennabers")) return(p)
     audit$predictions <- audit$predictions + 1L
     if (audit$predictions %% 3L == 2L) {
-      if (audit$broken) p[[1]][1] <- NaN
+      if (audit$broken) p[[1]][1] <- Inf
       p <- p[rev(names(p))]
     }
     p
@@ -156,17 +156,18 @@ testthat::test_that("shared ensembles count complete fits and predictions and al
     for (remove in c(TRUE, FALSE)) {
       missing <- ensemble
       if (remove) missing$models[[2]] <- NULL else missing$models[2] <- list(NULL)
-      testthat::expect_error(predict(missing, d, type = "prob"), "incomplete inner ensemble")
+      testthat::expect_error(predict(missing, d, type = "prob"), "incomplete inner ensemble", fixed = TRUE)
     }
     audit$broken <- TRUE; audit$predictions <- 0L
-    testthat::expect_error(predict(fit, d, type = "prob"), "Fold2.*finite probabilities")
+    testthat::expect_error(predict(fit, d, type = "prob"),
+      "^(Inductive1|Fold1) base workflow .* / Fold2 .*: Tailor input base workflow must return finite probabilities")
     audit$broken <- FALSE
     registerS3method("predict", "workflow", original_predict, envir = asNamespace("stats"))
   }
 })
 
 testthat::test_that("every shared inner pair enforces class, size, rank and convergence rules", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   d <- ensemble_multiclass_data(); base <- ensemble_multiclass_base(d)
   va <- function(data) rsample::make_splits(list(analysis = 1:180, assessment = 181:240), data)
   post <- list(method = "tailor_multinomial", strategy = "ensemble", splits = ensemble_multiclass_plan)
@@ -175,14 +176,14 @@ testthat::test_that("every shared inner pair enforces class, size, rank and conv
     for (k in 2:4) {
       bad <- post; bad$method <- if (k == 2L) "tailor_multinomial" else "tailor_logistic"
       testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", classification = classification,
-        splits = va, postprocessing = bad), ensemble_multiclass_data(k)), "require explicitly selecting tailor_")
+        splits = va, postprocessing = bad), ensemble_multiclass_data(k)), "require explicitly selecting tailor_", fixed = TRUE)
     }
     for (P in list(1:3, which(d$truth[1:180] != "b"), which(d$truth[1:180] == "b"))) {
       bad <- post
       bad$splits <- function(data) rsample::manual_rset(lapply(list(P, setdiff(1:180, P)), function(p)
         rsample::make_splits(list(analysis = setdiff(1:180, p), assessment = p), data)), c("bad", "rest"))
       testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", classification = classification,
-        splits = va, postprocessing = bad), d), "bad tailor_multinomial B/P plan")
+        splits = va, postprocessing = bad), d), "bad tailor_multinomial B/P plan", fixed = TRUE)
     }
   }
   original <- probably::cal_estimate_multinomial
@@ -201,18 +202,24 @@ testthat::test_that("every shared inner pair enforces class, size, rank and conv
       result
     }
     testthat::local_mocked_bindings(cal_estimate_multinomial = replacement, .package = "probably")
-    testthat::expect_error(suppressWarnings(generics::fit(spec, d)), "Inductive1 / medium tailor_multinomial.*P")
+    testthat::expect_error(suppressWarnings(generics::fit(spec, d)), paste0(
+      "Inductive1 / medium tailor_multinomial (B=120, P=60): ", switch(fault,
+        none = "P has no learned multinomial state", rank = "P requires full design rank 3",
+        nonconverged = "P multinomial fit did not converge",
+        # Empty estimates and missing weights already break Tailor's own fit, so only the context is ours.
+        missing = , nonfinite = "")), fixed = TRUE)
     testthat::expect_identical(calls, 2L)
   })
   constant <- d; constant$x <- constant$z <- constant$w <- 1
   constant_base <- workflows::workflow() |> workflows::add_formula(truth ~ .) |>
     workflows::add_model(parsnip::multinom_reg(penalty = .1) |> parsnip::set_engine("nnet", trace = FALSE))
   testthat::expect_error(suppressWarnings(generics::fit(calibrated_workflow(constant_base, "truth", classification = "ovo",
-    splits = va, seed = 24, postprocessing = post), constant)), "small tailor_multinomial.*full design rank 3")
+    splits = va, seed = 24, postprocessing = post), constant)),
+      "Inductive1 / small tailor_multinomial (B=132, P=48): P requires full design rank 3", fixed = TRUE)
 })
 
 testthat::test_that("shared inner B P and C mutations respect each local learning boundary", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "nnet")
   d <- ensemble_multiclass_data(); base <- ensemble_multiclass_base(d)
   for (method in c("inductive", "cross")) for (classification in c("ovo", "ovr")) {
     va <- function(data) {

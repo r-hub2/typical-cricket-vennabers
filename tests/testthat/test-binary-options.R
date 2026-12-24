@@ -1,6 +1,6 @@
 testthat::test_that("binary-options", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 expect_error <- function(expr, argument) {
   error <- tryCatch({ force(expr); NULL }, error = identity)
@@ -30,12 +30,14 @@ stopifnot(
 )
 for (bad in list(TRUE, FALSE, "2", NA_real_, NaN, Inf, -Inf, .5, -1.5,
                  numeric(), c(1, 2), list(2), 2i, matrix(2), factor(2))) {
-  expect_error(venn_abers(truth, probability, precision = bad), "precision")
-  expect_error(cross_venn_abers(truth, probability, fold, precision = bad), "precision")
+  expect_error(venn_abers(truth, probability, precision = bad), "`precision` must be NULL or one finite numeric whole number.")
+  expect_error(cross_venn_abers(truth, probability, fold, precision = bad),
+    "`precision` must be NULL or one finite numeric whole number.")
 }
 for (bad in c(-.01, 1.01, NA_real_, NaN, Inf, -Inf)) {
-  expect_error(venn_abers(0, bad, precision = 0), "probability")
-  expect_error(cross_venn_abers(c(0, 1), c(bad, .5), c("A", "B"), 0), "probability")
+  expect_error(venn_abers(0, bad, precision = 0), "`probability` must be a numeric vector of finite values between 0 and 1.")
+  expect_error(cross_venn_abers(c(0, 1), c(bad, .5), c("A", "B"), 0),
+    "`probability` must be a numeric vector of finite values between 0 and 1.")
 }
 
 # Binary-exact half-way inputs: .125 -> .12, .375 -> .38 in native R.
@@ -52,7 +54,7 @@ stopifnot(identical(
   predict(venn_abers(c(0, 1), round(boundary, 2)), boundary)
 ))
 
-# Independent hand-worked Brier values from intervals (0, 1/2), (0, 1),
+# Independent hand-worked Brier values from pairs (0, 1/2), (0, 1),
 # and (1/2, 1), including the exact event tie.
 fit <- venn_abers(c(0, 1), c(0, 1))
 before <- serialize(fit, NULL)
@@ -77,8 +79,8 @@ stopifnot(
 )
 for (bad in list(NULL, NA_character_, "Brier", "l", "", c("log", "brier"),
                  TRUE, 1, list("log"), factor("log"), matrix("log"))) {
-  expect_error(predict(fit, .5, loss = bad), "loss")
-  expect_error(predict(cross_fit, cross_input, loss = bad), "loss")
+  expect_error(predict(fit, .5, loss = bad), "`loss` must be one of: log, brier.")
+  expect_error(predict(cross_fit, cross_input, loss = bad), "`loss` must be one of: log, brier.")
 }
 
 for (loss in c("log", "brier")) {
@@ -138,12 +140,12 @@ stopifnot(
 )
 for (bad in list(NULL, NA_character_, "Class", "c", "", c("class", "response"),
                  TRUE, 1, list("class"), factor("class"), matrix("class"))) {
-  expect_error(predict(fit, .5, type = bad), "type")
-  expect_error(predict(cross_fit, cross_input, type = bad), "type")
+  expect_error(predict(fit, .5, type = bad), "`type` must be one of: response, class.")
+  expect_error(predict(cross_fit, cross_input, type = bad), "`type` must be one of: response, class, details.")
 }
-expect_error(predict(fit, .5, type = "details"), "type")
-expect_error(predict(fit, .5, precision = 2), "...")
-expect_error(predict(cross_fit, cross_input, precision = 2), "...")
+expect_error(predict(fit, .5, type = "details"), "`type` must be one of: response, class.")
+expect_error(predict(fit, .5, precision = 2), "`...` must be empty; unsupported prediction argument.")
+expect_error(predict(cross_fit, cross_input, precision = 2), "`...` must be empty; unsupported prediction argument.")
 
   testthat::expect_true(TRUE)
 })

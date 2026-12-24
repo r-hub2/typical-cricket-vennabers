@@ -18,7 +18,9 @@ cross_venn_abers_regression(truth, prediction, fold, ..., m = 1,
   positive whole-number numeric IDs. At least two represented folds are required;
   unequal sizes are allowed. Factors, logical IDs, missing values and invalid
   lengths are errors. Labels match literally, without trimming or case folding;
-  numeric IDs use Base R \code{as.character()} names.}
+  numeric IDs use Base R \code{as.character()} names, which keep 15
+  significant digits. Numeric IDs that differ but share such a name are an
+  error; use character labels or whole numbers below \code{1e15}.}
   \item{m}{One finite positive whole number, default 1. Every fold of size
   \eqn{k_f} must satisfy \eqn{1 \le m \le \lfloor(k_f-1)/2\rfloor}.
   Even the default requires at least three observations per fold.}
@@ -91,6 +93,9 @@ regression. Factors, logical values, lists, classed vectors, matrices at fit,
 nonfinite values and mismatched lengths are rejected. No values are rounded,
 clipped or silently dropped. Ties and new scores outside calibration ranges
 are supported. Predict trains nothing and accepts no new moderation options.
+Fit time grows roughly linearly with the distinct calibration predictions of
+each fold, as described under \emph{Large calibration sets} in
+\code{\link{venn_abers}}.
 
 The theoretical setting assumes IID observations and a base procedure fixed
 independently of its calibration observations. Every observation in a fold

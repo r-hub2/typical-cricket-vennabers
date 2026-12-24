@@ -1,7 +1,7 @@
 
 <!-- README.md is generated from README.Rmd with tools/build-readme.R. Edit README.Rmd. -->
 
-# vennabers
+# ![vennabers — Classification and regression calibration in R](man/figures/vennabers-header.svg)
 
 <!-- badges: start -->
 
@@ -132,7 +132,7 @@ states what one simulated data set can and cannot show.
 | Fit and calibrate a tidymodels workflow | `calibrated_workflow()` |
 | Calibrate an already fitted workflow | `calibrate_workflow()` |
 | Use your own fit and predict functions in a workflow | `model_adapter()` |
-| Inspect a fitted calibrator | `plot()` |
+| Inspect a fitted calibrator | `plot()`; for a `calibrated_workflow()` fit, `plot(workflows::extract_fit_engine(fit))` |
 | Score and assess calibration | `brier_score()`, `log_loss()`, `calibration_plot()`, `corp_plot()`, `corp_decomposition_plot()`, `regression_plot()` |
 
 ## Documentation
@@ -203,6 +203,8 @@ Cite the package and the method papers you use with
 - Manokhin (2017). Multi-class probabilistic classification using
   inductive and cross Venn-Abers predictors.
   <https://proceedings.mlr.press/v60/manokhin17a.html>
+- Petej and Vovk (2026). Inductive Venn-Abers and related regressors.
+  <https://proceedings.mlr.press/v329/petej26a.html>
 - Dimitriadis, Gneiting and Jordan (2021). Stable reliability diagrams
   for probabilistic classifiers. <doi:10.1073/pnas.2016191118>
 

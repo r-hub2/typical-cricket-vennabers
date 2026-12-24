@@ -101,8 +101,8 @@ tune::collect_metrics(final)
 final_workflow <- tune::extract_workflow(final)
 head(predict(final_workflow, rsample::assessment(split)["x"], type = "prob"))
 
-## ----further-examples---------------------------------------------------------
-system.file("examples", c("regression-grid.R", "shared-multiclass-grid.R",
-  "pairwise-grid.R", "postprocessing-grid.R", "postprocessing-bayes.R"),
-  package = "vennabers")
+## ----further-examples, eval=FALSE---------------------------------------------
+# system.file("examples", c("regression-grid.R", "shared-multiclass-grid.R",
+#   "pairwise-grid.R", "postprocessing-grid.R", "postprocessing-bayes.R"),
+#   package = "vennabers")
 

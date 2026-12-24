@@ -307,6 +307,27 @@ covers only new cases from one of the pair's two classes. No validity
 guarantee is claimed for the coupled or normalized class probabilities;
 Manokhin (2017) reports their accuracy empirically.
 
+### Choosing one-vs-one or one-vs-rest
+
+Neither method is better in general. If you can, score the final class
+probabilities of both on data kept for this choice, not on the final assessment
+data. Without such data, these differences can decide:
+
+- **Start with one-vs-one.** It is the published method and the default of
+  `venn_abers()` and `cross_venn_abers()`; workflows need
+  `classification = "ovo"`. Only with it can a workflow train a separate model
+  per class pair (`model_training = "pairwise"`).
+- **Consider one-vs-rest for many or rare classes.** One-vs-one fits
+  $K(K - 1) / 2$ calibrators, each only on the rows of its two classes, so a
+  pair of rare classes is calibrated on few rows. With Cross, every pair also
+  needs at least one row in every fold. One-vs-rest fits $K$ calibrators, each
+  on all calibration rows. A rare class still has few events there.
+- **Use one-vs-rest if you need the binary bounds** of "this class or any
+  other". With Inductive calibration, the validity guarantee above, with its
+  conditions, applies to each of these subproblems for new cases of any class,
+  before the probabilities are normalized. For a one-vs-one pair it only
+  applies to new cases from the pair's two classes.
+
 ## Regression
 
 `venn_abers_regression()` implements the unbounded Inductive Venn-Abers
@@ -331,10 +352,11 @@ level `epsilon`; the package then uses $m = \lfloor \epsilon (k + 1) / 2
 
 Petej and Vovk (2026, Theorem 4) show for i.i.d. observations and $2m < k$
 that the winsorized outcome $Y'$ (the outcome clipped to $[a, b]$) equals $Y$
-with probability at least $1 - 2m / (k + 1)$. They also show that a selector
-within $[L, U]$ is auto-calibrated for $Y'$: $E(Y' \mid S) = S$. As in the
-binary case, the selector depends on the unknown outcome. The bounds concern a
-regularized conditional expectation. They are **not a prediction interval**:
+with probability at least $1 - 2m / (k + 1)$. They also show that there is a
+selector $S$ within $[L, U]$ that is auto-calibrated for $Y'$:
+$E(Y' \mid S) = S$. As in the binary case, this selector depends on the unknown
+outcome, and other values in $[L, U]$ need not be calibrated. The bounds concern
+a regularized conditional expectation. They are **not a prediction interval**:
 nothing says that a future outcome falls between `lower` and `upper` with
 probability $1 - \epsilon$.
 
@@ -399,7 +421,9 @@ Conformal and Probabilistic Prediction and Applications*, PMLR 60, 228–240.
 <https://proceedings.mlr.press/v60/manokhin17a.html>
 
 Petej, I. and Vovk, V. (2026). Inductive Venn-Abers and related regressors.
-*arXiv preprint* 2605.06646. <doi:10.48550/arXiv.2605.06646>
+*Proceedings of the Fifteenth Symposium on Conformal and Probabilistic
+Prediction with Applications*, PMLR 329, 28–61.
+<https://proceedings.mlr.press/v329/petej26a.html>
 
 Platt, J. C. (2000). Probabilities for SV machines. In A. J. Smola,
 P. L. Bartlett, B. Schölkopf and D. Schuurmans (Eds.), *Advances in Large

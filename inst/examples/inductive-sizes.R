@@ -3,7 +3,7 @@
 # matched source model and the Venn-Abers calibrator never see them, while a
 # full-model refit (Full1) learns on all local rows, including C and U.
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
 if (all(vapply(c("parsnip", "workflows", "rsample", "withr"),
                requireNamespace, logical(1), quietly = TRUE))) {

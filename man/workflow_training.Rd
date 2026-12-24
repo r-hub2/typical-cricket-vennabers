@@ -28,9 +28,7 @@ Pairwise OvO training supports matched/full Inductive and Cross calibration.
 Binary, shared OvO/OvR, pairwise OvO and regression paths support joint or
 two-stage Grid and Bayes selection, and learned postprocessing. Shared multiclass
 training does not establish complete Python training parity.
-\code{system.file("PARITY.md", package = "vennabers")} separates numerical
-parity, training/data parity, R extensions and reference deviations;
-the installed \code{NEWS.md} states the 1.x compatibility promise.
+The installed \code{NEWS.md} states the 1.x compatibility promise.
 }
 \section{Preprocessing and calibration splits}{
 All learned preprocessing belongs in the base workflow; the outer Variables
@@ -56,13 +54,19 @@ learned on all of them. It is not an independent assessment of the procedure.
   \strong{Local fit} \tab \strong{Rows for learning and internal validation} \cr
   Inductive/Cross source \tab its analysis rows, or their B with postprocessing; never C \cr
   Class pair \tab the analysis rows of that pair with its two original levels \cr
-  Full1 \tab all local fit rows (F), or its own B with postprocessing \cr
+  Full model (\code{Full1}) \tab all local fit rows (F), or its own B with postprocessing \cr
   Search candidate \tab its local training rows; held-out rows stay out \cr
   Frozen workflow \tab none: no base training, only calibration \cr
 }
 P trains only the postprocessor and outer assessment rows never reach a fit.
 Invalid engine settings fail the whole fit with its fold, pair or B/P context;
-there is no fallback. Validation of engine-specific values stays with the
+there is no fallback. Whether the base engine converged is not checked, with
+or without postprocessing: Venn-Abers validity does not depend on it, and an
+engine that stops at its iteration limit does not fail the fit. The engine's
+own warnings are passed on, such as glm's "algorithm did not converge"; nnet
+engines (\code{parsnip::mlp()}, \code{parsnip::multinom_reg()}) stop at
+\code{maxit} or \code{epochs} without a warning. Raise these settings in the
+model specification if convergence matters for the base model. Validation of engine-specific values stays with the
 engine. No support is promised for observation weights, offsets or an external
 \code{eval_set}. Not run, because xgboost is not a vennabers dependency:
 \preformatted{spec <- parsnip::boost_tree(mode = "classification",
@@ -79,7 +83,8 @@ fitted <- calibrated_workflow(base, outcome = "truth", seed = 42) |>
 With \code{model_training = "shared"}, multiclass uses one trained base workflow per split complement. Its probability columns must
 be exactly \code{.pred_} plus each original class name, unique and complete;
 column order is matched by name. Values must be finite in [0,1], with row sums
-within 1e-8 of one. The existing matrix core normalizes within this tolerance.
+within 1e-8 of one; rows without a base prediction may be \code{NA} (see
+\sQuote{Missing and unusable inputs} in \code{\link{calibrated_workflow}}). The existing matrix core normalizes within this tolerance.
 OvO normalizes each pair and uses a neutral 0.5 score for zero-sum pairs before
 optional native fit rounding (so 0.5 becomes 0 at precision 0). OvR uses all
 calibration observations for each class against the rest. New probabilities
@@ -106,10 +111,11 @@ then outcome), \code{class_levels}, \code{event_class}, \code{loss},
 \code{effective} holds the resolved \code{training_size}, \code{calibration_size}
 and \code{unassigned_size} row counts; fits without the field have no
 unassigned rows), \code{models} (complete fitted
-prediction sources named by the same IDs, or only \code{Full1} in full mode;
+prediction sources named by the same IDs, or only the full model in full mode;
+see \dQuote{Full-model transfer} for its name \code{Full1};
 learned postprocessing uses package-owned compositions),
 \code{calibrator}, \code{calibration} (for binary: a list named by fold ID, each
-with original local integer \code{row}, logical event \code{truth} and unrounded
+with original local integer \code{row} of the rows used, logical event \code{truth} and unrounded
 double held-out \code{probability}; for multiclass: one list per fold with
 integer \code{row}, factor \code{truth} retaining all levels, and the complete
 unrounded named class matrix \code{probability}; for regression: a data frame per
@@ -148,8 +154,11 @@ For Cross, \code{calibrator} is a \code{cross_venn_abers} core with
 \code{folds}. Binary has a correspondingly named \code{calibrators} list;
 multiclass has one binary Cross core per stored pair or class, each retaining
 its fold IDs and corresponding ordered Inductive calibrators.
-Inspect learned recipes with the public workflow extractors; predict with full
-workflows. RDS restoration for pure R engines works in a fresh process after
+Inspect an entry of \code{models} with the hardhat extractors
+\code{extract_recipe()}, \code{extract_fit_parsnip()}, \code{extract_fit_engine()}
+and \code{extract_preprocessor()}. Without postprocessing it is a fitted
+workflow; with postprocessing see \dQuote{Inspecting learned compositions} in
+\code{\link{workflow_postprocessing}}. Predict with full workflows. RDS restoration for pure R engines works in a fresh process after
 loading vennabers, workflows, and required engine packages. External-pointer engines
 may require their own serialization support.
 }
@@ -176,6 +185,11 @@ complements, including later rows, and are not forward validation.
 Group, time and other specialized split classes
 are outside this partition contract. An unbound global positions plan cannot be reused
 on different outer analysis data.
+For the same reason \code{joint} model selection and calibration selection, which
+refit calibrated candidates on resample data, require \code{splits=NULL} or a
+local plan provider function such as \code{function(data) rsample::vfold_cv(data, v = 3)};
+\code{calibrated_workflow()} rejects a static \code{rset} or \code{rsplit} with them.
+Model-only \code{two_stage} selection and untuned fits accept static plans.
 See installed \code{examples/reference-splits.R} for all eight training paths,
 known ordinary/stratified memberships, data roles and assessment scores.
 Equal R/Python seeds alone do not establish equal splits or training; numerical
@@ -209,7 +223,9 @@ procedure's held-out predictions.
 Use \code{save_pred = TRUE} and all public collectors, including
 \code{collect_notes()}, to check complete unsummarized resample, repeat,
 configuration and assessment-row identities and finite metrics. Inner failures,
-metric errors, NA removal or missing rows mean incomplete evaluation. All fits
+metric errors, NA removal or missing rows mean incomplete evaluation. Assessment
+rows without a base prediction are \code{NA} in \code{collect_predictions()}, and
+yardstick leaves them out of its metrics by default. All fits
 failing may make a collector itself error; a mean of surviving fits is insufficient.
 The installed \code{examples/calibrated-resampling.R} shows binary Inductive/Cross
 and multiclass Inductive/Cross OvO/OvR, plus both regression methods with an
@@ -264,7 +280,7 @@ local row positions, binary truths and unrounded probabilities. Details add
 \code{prediction_model}, and \code{model_source} equal to the pair ID in matched mode.
 The pair ID together with \code{fold} identifies the source workflow
 and calibrator in matched mode. Full mode instead names each new model source
-\code{pair_N/Full1}, separately from the unchanged pair/fold calibrator. Decoding changes class identities while preserving pair/fold/source
+\code{pair_N/Full1} (with a suffix if a fold already uses \code{Full1}), separately from the unchanged pair/fold calibrator. Decoding changes class identities while preserving pair/fold/source
 IDs. Zero-row outputs retain all columns without calling any base model.
 
 All pair plans and data bindings are validated before the first base fit.
@@ -294,7 +310,7 @@ Each nonempty prediction call uses each retained model exactly once. Recipes, ca
 With \code{prediction_model="full"}, all source workflows and calibrators are
 built first, then one extra full workflow learns its recipe/model on each complete
 local two-class domain. This order preserves source RNG draws and held-out values.
-After every full workflow succeeds, \code{models} retains only \code{Full1} per
+After every full workflow succeeds, \code{models} retains only the full model per
 pair; all calibrators, held-out records and identities remain. No in-sample
 recalibration or OOF pooling occurs. Full Inductive costs 2P fits; full Cross costs
 the sum of local fold counts plus P (18 for three classes and five folds).
@@ -310,11 +326,18 @@ Both examples compare matched/full predictions, costs and held-out scores;
 matching-model guarantees do not automatically transfer and better quality is not promised.
 }
 \section{Full-model transfer}{
+The full model is named \code{Full1} in \code{models}, \code{sources},
+\code{model_source}, stored records and printed output. If a caller's VA fold
+already uses \code{Full1}, the full model gets the next free numeric suffix
+(\code{Full1.1}, \code{Full1.2}, etc.); \code{sources} records the actual ID.
+In a pairwise fit each pair resolves its own name. A fold name is only a label:
+it never decides which settings a model trains with.
+
 For \code{prediction_model="full"}, the split isolates
 calibration observations from source learning only. The extra full model includes
 them. Existing matching-model calibration or coverage guarantees do not
 automatically transfer to this differently trained model; improved quality is
-not guaranteed. Binary, shared multiclass and regression grids give Full1 its own local model/recipe search;
+not guaranteed. Binary, shared multiclass and regression grids give the full model its own local model/recipe search;
 the training method and prediction-model mode remain fixed per run.
 \code{fit_resamples()} rebuilds the complete procedure inside each outer analysis
 domain. \code{last_fit()} trains solely on its analysis domain, never analysis

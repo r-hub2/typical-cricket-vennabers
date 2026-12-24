@@ -1,6 +1,6 @@
 testthat::test_that("regression plots of held-out pairs", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 error <- function(expr, pattern) {
   result <- tryCatch({force(expr); NULL}, error = identity)
   stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
@@ -39,7 +39,7 @@ regression_plot(truth, prediction, xlim = c(-5, 8), xaxs = "i", main = "Own titl
 assert_conditions(identical(graphics::par("usr")[1:2], c(-5, 8)))
 
 # Both diagrams share one grid, which a failing draw restores as well.
-error(regression_plot(truth, prediction, which = c("observed", "residual"), ylim = "bad"), "ylim")
+error(regression_plot(truth, prediction, which = c("observed", "residual"), ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
 # `which` names distinct diagrams.

@@ -4,7 +4,7 @@
 # option-selection share S never enter a search. Joint candidates are complete
 # fixed compositions (no nested search); the first two-stage step scores the raw
 # engine/recipe without postprocessor or VA.
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 packages <- c("vennabers", "parsnip", "withr", "workflows", "recipes", "rsample", "tune", "yardstick", "tailor", "probably", "nnet")
 cases <- list()
 if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {

@@ -18,7 +18,7 @@ regression_composition_spec <- function(base, cell, splits = NULL) {
 }
 
 testthat::test_that("16 numeric compositions preserve public postprocessors, VA layers and actual costs", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   audit <- new.env(); audit$fits <- audit$posts <- audit$predictions <- audit$tailor <- 0L
   original_fit <- getS3method("fit", "workflow", envir = asNamespace("generics"))
   original_predict <- getS3method("predict", "workflow", envir = asNamespace("stats"))
@@ -139,13 +139,14 @@ testthat::test_that("16 numeric compositions preserve public postprocessors, VA 
         close(small$prediction$.pred, actual$prediction$.pred[seq_len(n)], s, info)
       }
       testthat::expect_identical(c(audit$fits, audit$posts), c(0L, 0L))
-      for (type in c("conf_int", "pred_int")) testthat::expect_error(predict(fit, new, type = type), "type")
+      for (type in c("conf_int", "pred_int")) testthat::expect_error(predict(fit, new, type = type),
+        "`type` must be one of: numeric.", fixed = TRUE)
     }
   }
 })
 
 testthat::test_that("full numeric compositions relearn F from C while excluding C from its source learning", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- regression_composition_data(); base <- regression_composition_base(d)
   held <- list(73:96, 1:36, 37:72)
   learned <- function(state) {
@@ -183,7 +184,7 @@ testthat::test_that("full numeric compositions relearn F from C while excluding 
 })
 
 testthat::test_that("isotonic holdouts keep predictor and truth mutations within B P and C roles", {
-  for (pkg in c("workflows", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration()
   d <- regression_composition_data(); base <- regression_composition_base(d)
   for (method in c("inductive", "cross")) {
     va <- function(data) {
@@ -214,7 +215,7 @@ testthat::test_that("isotonic holdouts keep predictor and truth mutations within
 })
 
 testthat::test_that("final numeric postprocessor failures abort after successful sources without fallback", {
-  for (pkg in c("workflows", "tailor", "probably", "rsample", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   d <- regression_composition_data(); base <- regression_composition_base(d)
   linear <- probably::cal_estimate_linear; isotonic <- stats::isoreg
   calls <- 0L; fail <- 0L
@@ -235,16 +236,15 @@ testthat::test_that("final numeric postprocessor failures abort after successful
     fail <- K * J + 1L
     spec <- regression_composition_spec(base, cell)
     if (cell$post == "tailor_linear") {
-      testthat::expect_warning(testthat::expect_error(generics::fit(spec, d), "Full1 / .*no learned linear state"),
+      testthat::expect_warning(testthat::expect_error(generics::fit(spec, d), "^Full1 / .*: P has no learned linear state"),
         "Full1 / .*final numeric postprocessor failure")
-    } else testthat::expect_error(generics::fit(spec, d), "Full1 / .*final numeric postprocessor failure")
+    } else testthat::expect_error(generics::fit(spec, d), "^Full1 / .*: final numeric postprocessor failure$")
     testthat::expect_identical(calls, fail)
   }
 })
 
 testthat::test_that("16 numeric compositions restore saved outer states and reproduce on two workers", {
-  for (pkg in c("workflows", "rsample", "tailor", "probably", "recipes", "tune", "yardstick")) testthat::skip_if_not_installed(pkg)
-  testthat::skip_if_not(worker_replay_available())
+  skip_if_no_integration("tailor", "probably", "tune", "yardstick", "future")
   d <- regression_composition_data(); base <- regression_composition_base(d)
   new <- d[1:7, c("x", "z")]
   snapshot <- function(fit, new, schema) lapply(c(0L, 1L, 7L), function(n) {
@@ -264,13 +264,11 @@ testthat::test_that("16 numeric compositions restore saved outer states and repr
     list(snapshot = snapshot, replay = list(model = model, outer = outer, evaluation = evaluation, new = new),
       expected = lapply(tune::collect_extracts(evaluation)$.extracts, snapshot, new = new, schema = NULL))
   })
-  saved <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
+  saved <- tempfile(fileext = ".rds")
+  on.exit(unlink(saved), add = TRUE)
   saveRDS(records, saved)
   guarded <- c(workflows = "fit.workflow", recipes = "prep.recipe", tailor = "fit.tailor", stats = "isoreg")
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers)",
+  output <- run_vennabers_process(c(
     paste0("records <- readRDS(", deparse(saved), ")"),
     sprintf("trace('%s', where = asNamespace('%s'), tracer = quote(stop('Unexpected learning')), print = FALSE)", guarded, names(guarded)),
     "for (s in records) stopifnot(identical(s$expected, lapply(tune::collect_extracts(s$replay$evaluation)$.extracts, s$snapshot, new = s$replay$new, schema = NULL)))",
@@ -279,9 +277,6 @@ testthat::test_that("16 numeric compositions restore saved outer states and repr
     worker_replay(metrics, packages, character()),
     "}",
     "cat('replayed', length(records), 'numeric compositions\\n')"
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  output <- readLines(log)
-  testthat::expect_equal(status, 0L, info = paste(output, collapse = "\n"))
+  ))
   testthat::expect_true("replayed 16 numeric compositions" %in% output)
 })

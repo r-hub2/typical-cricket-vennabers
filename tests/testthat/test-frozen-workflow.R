@@ -1,10 +1,8 @@
-testthat::test_that("frozen-workflow", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
-packages <- c("parsnip", "workflows", "hardhat", "rsample", "recipes",
-              "rlang", "tibble", "withr", "generics", "tidyselect")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
+testthat::test_that("frozen-workflow", {
+  skip_if_no_integration()
   set.seed(903)
   data <- data.frame(x = rnorm(240), z = rnorm(240))
   data$truth <- factor(ifelse(runif(240) < plogis(data$x), "yes", "no"),
@@ -31,7 +29,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
             identical(original, fitted$models[[1L]]),
             !inherits(fitted, "workflow"), !inherits(fitted, "model_spec"))
 
-  if (all(vapply(c("tailor", "probably"), requireNamespace, logical(1), quietly = TRUE))) {
+  if (packages_available("tailor", "probably")) {
     post_base <- workflows::add_tailor(base, tailor::tailor() |>
       tailor::adjust_probability_calibration(method = "logistic", smooth = FALSE))
     post_frozen <- generics::fit(post_base, training, data_calibration = data[101:140, ])
@@ -121,39 +119,45 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
   for (bad in list(base, workflows::extract_fit_parsnip(frozen), workflows::extract_fit_engine(frozen), NULL)) {
     expect_error(calibrate_workflow(bad, calibration, "truth"), "fully fitted workflow")
   }
-  expect_error(calibrate_workflow(regression, calibration, "truth"), "outcome")
-  expect_error(calibrate_workflow(frozen, calibration, "wrong"), "outcome")
-  for (outcome in list(c("truth", "x"), "", NA_character_, 1)) {
-    expect_error(calibrate_workflow(frozen, calibration, outcome), "outcome")
-  }
+  expect_error(calibrate_workflow(regression, calibration, "truth"), "Frozen workflow outcome must be 'x'")
+  expect_error(calibrate_workflow(frozen, calibration, "wrong"), "Frozen workflow outcome must be 'truth'")
+  expect_error(calibrate_workflow(frozen, calibration, c("truth", "x")), "`outcome` must name one column.")
+  expect_error(calibrate_workflow(frozen, calibration, ""), "Invalid outcome name ''")
+  expect_error(calibrate_workflow(frozen, calibration, NA_character_), "Invalid outcome name 'NA'")
+  expect_error(calibrate_workflow(frozen, calibration, 1), "The outcome names must be a nonempty character vector.")
   for (option in c("workflow", "data", "out", "classification_method", "method", "v", "splits", "seed",
                    "calibration_prop", "strata", "predictors", "m", "epsilon", "full_model", "train", "fit")) {
-    expect_error(do.call(calibrate_workflow, c(list(frozen, calibration, "truth"), setNames(list(NULL), option))), option)
+    expect_error(do.call(calibrate_workflow, c(list(frozen, calibration, "truth"), setNames(list(NULL), option))),
+      if (option %in% c("m", "epsilon")) "`m` and `epsilon` require a regression workflow." else
+        paste0("Unknown argument: '", option, "'."))
   }
   for (name in c("classification", "event_level", "loss")) for (value in list(NULL, NA, "bad", c("first", "second"))) {
-    expect_error(do.call(calibrate_workflow, c(list(frozen, calibration, "truth"), setNames(list(value), name))), name)
+    expect_error(do.call(calibrate_workflow, c(list(frozen, calibration, "truth"), setNames(list(value), name))), paste0("`", name,
+      "` must be one of: "))
   }
   for (precision in list(TRUE, .5, Inf, NA_real_, numeric(), "2", matrix(2))) {
-    expect_error(calibrate_workflow(frozen, calibration, "truth", precision = precision), "precision")
+    expect_error(calibrate_workflow(frozen, calibration, "truth", precision = precision),
+      "`precision` must be NULL or one finite numeric whole number.")
   }
-  expect_error(calibrate_workflow(frozen, calibration[0, ], "truth"), "nonempty")
-  for (bad in list(new, calibration["truth"], as.matrix(calibration))) {
-    expect_error(calibrate_workflow(frozen, bad, "truth"), "Frozen")
-  }
+  expect_error(calibrate_workflow(frozen, calibration[0, ], "truth"), "Frozen calibration data must be nonempty.")
+  expect_error(calibrate_workflow(frozen, new, "truth"), "Frozen calibration is missing original column 'truth'.")
+  expect_error(calibrate_workflow(frozen, calibration["truth"], "truth"), "Frozen calibration is missing original column 'x'.")
+  expect_error(calibrate_workflow(frozen, as.matrix(calibration), "truth"), "Frozen calibration data must be a data frame.")
   for (truth in list(as.character(calibration$truth), as.integer(calibration$truth),
                     factor(rep("yes", nrow(calibration))),
                     factor(calibration$truth, levels = c("yes", "no", "unknown")),
                     factor(rep(NA_character_, nrow(calibration)), levels = levels(training$truth)))) {
     bad <- calibration
     bad$truth <- truth
-    expect_error(calibrate_workflow(frozen, bad, "truth"), "nonmissing factor with trained classes")
+    expect_error(calibrate_workflow(frozen, bad, "truth"),
+      if (anyNA(truth)) "Outcome 'truth' must be nonmissing" else "Frozen calibration outcome 'truth' must be a nonmissing factor with trained classes")
   }
   bad <- calibration
   names(bad)[2L] <- "x"
-  expect_error(calibrate_workflow(frozen, bad, "truth"), "x")
+  expect_error(calibrate_workflow(frozen, bad, "truth"), "Invalid frozen calibration input column name 'x'")
   bad <- frozen
   bad$pre$mold$blueprint$recipe$steps[[1L]]$trained <- FALSE
-  expect_error(calibrate_workflow(bad, calibration, "truth"), "recipe")
+  expect_error(calibrate_workflow(bad, calibration, "truth"), "Frozen workflow recipe must be fully trained.")
   bad <- frozen
   bad$fit$fit$lvl <- rev(bad$fit$fit$lvl)
   expect_error(calibrate_workflow(bad, calibration, "truth"), "trained outcome order")
@@ -163,7 +167,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
     expect_error(calibrate_workflow(bad, calibration, "truth"), "not been fit")
     bad <- post_frozen
     bad$post$fit$adjustments[[1L]]$trained <- FALSE
-    expect_error(calibrate_workflow(bad, calibration, "truth"), "postprocessor")
+    expect_error(calibrate_workflow(bad, calibration, "truth"), "Frozen workflow postprocessor must be fully trained.")
   }
 
   # Instrument the public workflow boundary, including malformed engine outputs.
@@ -179,7 +183,7 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
     if (output == "additional") p$.pred_unknown <- 0
     if (output == "unknown") names(p)[1L] <- ".pred_unknown"
     if (output == "duplicate") names(p)[2L] <- names(p)[1L]
-    if (output == "nonfinite") p[[1L]][1L] <- NA_real_
+    if (output == "lost_row") p[[1L]][1L] <- NA_real_
     if (output == "infinite") p[[1L]][1L] <- Inf
     if (output == "range") p[[1L]][1L] <- 2
     if (output == "negative") p[[1L]][1L] <- -.1
@@ -201,12 +205,16 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
   for (type in c("prob", "class")) predict(reference_fit, new[0, ], type = type)
   venn_abers_details(reference_fit, new[0, ])
   stopifnot(calls == before)
-  for (output in c("missing", "additional", "unknown", "duplicate", "nonfinite", "infinite", "range",
+  for (output in c("missing", "additional", "unknown", "duplicate", "infinite", "range",
                    "negative", "sum", "string", "rows", "class", "error")) {
-    expect_error(calibrate_workflow(reference, calibration, "truth"), "Frozen calibration")
-    expect_error(predict(reference_fit, new), "base")
-    expect_error(venn_abers_details(reference_fit, new), "base")
+    expect_error(calibrate_workflow(reference, calibration, "truth"), "Frozen calibration base")
+    expect_error(predict(reference_fit, new), "Inductive1 base")
+    expect_error(venn_abers_details(reference_fit, new), "Inductive1 base")
   }
+  # A missing prediction is no contract violation: the row is dropped or NA.
+  output <- "lost_row"
+  stopifnot(identical(which(is.na(predict(reference_fit, new)[[1L]])), 1L),
+            suppressWarnings(calibrate_workflow(reference, calibration, "truth"))$calibration_size == nrow(calibration) - 1L)
   output <- "tie"
   for (event in c("first", "second")) {
     balanced <- calibration[1:2, ]
@@ -220,18 +228,20 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) local({
   }
   output <- "reverse"
   for (value in list(NULL, "l", "Brier", NA_character_, c("log", "brier"))) {
-    expect_error(predict(reference_fit, new, loss = value), "loss")
-    expect_error(venn_abers_details(reference_fit, new, loss = value), "loss")
+    expect_error(predict(reference_fit, new, loss = value), "`loss` must be one of: log, brier.")
+    expect_error(venn_abers_details(reference_fit, new, loss = value), "`loss` must be one of: log, brier.")
   }
-  for (type in c("p", "numeric", "raw")) expect_error(predict(reference_fit, new, type = type), "type")
-  expect_error(predict(reference_fit, new, los = "brier"), "los")
-  expect_error(venn_abers_details(reference_fit, new, los = "brier"), "los")
-  for (bad in list(new["z"], transform(new, x = as.character(x)))) {
-    expect_error(predict(reference_fit, bad), "x")
-    expect_error(venn_abers_details(reference_fit, bad), "x")
+  for (type in c("p", "numeric", "raw")) expect_error(predict(reference_fit, new, type = type),
+    "`type` must be one of: prob, class.")
+  expect_error(predict(reference_fit, new, los = "brier"), "`...` must be empty; unsupported argument: los.")
+  expect_error(venn_abers_details(reference_fit, new, los = "brier"), "`...` must be empty; unsupported argument: los.")
+  for (case in list(list(new["z"], "Frozen prediction is missing original column 'x'."),
+                    list(transform(new, x = as.character(x)), "Can't convert `data$x`"))) {
+    expect_error(predict(reference_fit, case[[1L]]), case[[2L]])
+    expect_error(venn_abers_details(reference_fit, case[[1L]]), case[[2L]])
   }
-  expect_error(generics::fit(reference_fit, training), "fit")
-})
+  expect_error(generics::fit(reference_fit, training), "c('vennabers_frozen', 'vennabers_fit')")
 
+  skip_if_no_packages("tailor", "probably")
   testthat::expect_true(TRUE)
 })

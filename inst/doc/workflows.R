@@ -91,6 +91,10 @@ frozen <- calibrate_workflow(earlier, development[121:200, ], outcome = "truth")
 head(predict(frozen, new_data, type = "prob"))
 head(venn_abers_details(frozen, new_data)$details)
 
+## ----default-type-------------------------------------------------------------
+names(predict(fitted, new_data))
+names(predict(frozen, new_data))
+
 ## ----serialization------------------------------------------------------------
 path <- tempfile(fileext = ".rds")
 saveRDS(frozen, path)

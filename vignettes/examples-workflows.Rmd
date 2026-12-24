@@ -1,6 +1,6 @@
 ---
 title: "Example scripts: training and frozen workflows"
-description: "Training, own fit/predict functions, fixed engine options, encoding, reference splits, independent Inductive sizes, full-model transfer, pairwise OvO and frozen adoption."
+description: "Training, own fit/predict functions, fixed engine options, encoding, reference splits, outer resampling, independent Inductive sizes, full-model transfer, pairwise OvO and frozen adoption."
 output:
   rmarkdown::html_vignette:
     toc: true
@@ -25,6 +25,7 @@ step-by-step guide. `?vennabers_examples` indexes all four example collections.
 - [Encoding binary names](#encoded-binary)
 - [Encoding multiclass and regression names](#encoded-multiclass-regression)
 - [Reference-style data roles](#reference-splits)
+- [Outer resampling with prepared local splits](#calibrated-resampling)
 - [Independent Inductive training and calibration sizes](#inductive-sizes)
 - [Own fit and predict functions](#model-adapter)
 - [Fixed engine options and internal validation](#engine-options)
@@ -78,6 +79,13 @@ than the introductory guides.
 `reference-splits.R`: Illustrate ordered holdouts and explicit fold complements on synthetic data, without claiming paper benchmark reproduction.
 
 ```{r reference-splits, eval=FALSE, purl=FALSE, code=readLines(system.file("examples", "reference-splits.R", package = "vennabers"))}
+```
+
+## Outer resampling with prepared local splits {#calibrated-resampling}
+
+`calibrated-resampling.R`: Assess fixed binary, multiclass and regression workflows with `tune::fit_resamples()`, supply local calibration splits per outer analysis set, and check that every assessment row is predicted once per repeat.
+
+```{r calibrated-resampling, eval=FALSE, purl=FALSE, code=readLines(system.file("examples", "calibrated-resampling.R", package = "vennabers"))}
 ```
 
 ## Independent Inductive training and calibration sizes {#inductive-sizes}

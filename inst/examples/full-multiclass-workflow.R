@@ -1,5 +1,5 @@
 # Shared multiclass full-model transfer is an R extension. OvO still means
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 # pairwise calibration of one shared class matrix, not pairwise model training.
 packages <- c("vennabers", "parsnip", "workflows", "recipes", "rsample", "nnet")
 examples <- list()

@@ -1,6 +1,5 @@
 testthat::test_that("nested pairwise grids score all classes outside testthat mode", {
-  testthat::skip_if_not_installed("tune")
-  testthat::skip_if_not_installed("rpart")
+  skip_if_no_integration("tune", "rpart")
   # tune enables yardstick's column-selection cache only outside testthat mode.
   withr::local_envvar(TESTTHAT = "false")
   withr::local_seed(804L)

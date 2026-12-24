@@ -157,7 +157,10 @@ combined with explicit `calibration_prop`, `v` or `strata`; see
 OvO/OvR selects how probabilities are calibrated. Separately,
 `model_training = "shared"` uses one multiclass model per training split;
 `model_training = "pairwise"` trains separate two-class models and is available
-only for OvO. Shared OvO does not train pairwise models.
+only for OvO. Shared OvO does not train pairwise models. Start with OvO and
+consider OvR when many or rare classes leave few calibration rows per class
+pair; see "Choosing one-vs-one or one-vs-rest" in
+`vignette("method", package = "vennabers")`.
 
 ```{r multiclass}
 set.seed(33)
@@ -182,7 +185,7 @@ head(venn_abers_details(pair_fit, iris_test)$details)
 ```
 
 Both paths produce final class probabilities. Diagnostics describe binary
-class pairs or classes against the rest; they are not multiclass intervals.
+class pairs or classes against the rest; there are no multiclass bounds.
 Shared Cross uses a common fold plan; pairwise Cross creates plans within each
 class pair. A global multiclass plan is not a valid pair-specific plan.
 
@@ -231,6 +234,16 @@ an extracted engine. Calibration rows must have been excluded from all prior
 training, preprocessing, postprocessing and selection. The package cannot
 verify that history.
 
+The default prediction type of a classification fit depends on the interface:
+class for a fitted `calibrated_workflow()`, as for any tidymodels workflow, but
+probabilities for `calibrate_workflow()`. State `type` in code that may receive
+either fit:
+
+```{r default-type}
+names(predict(fitted, new_data))
+names(predict(frozen, new_data))
+```
+
 Frozen adoption supports binary, OvO/OvR and regression Inductive calibration.
 For a fitted multiclass workflow, choose `classification = "ovo"` or `"ovr"`;
 for regression, supply `m` or `epsilon` as needed and omit classification
@@ -273,7 +286,7 @@ entire development data. Sigmoid supports binary and pairwise OvO workflows;
 Other fixed methods are `tailor_logistic` (binary, pairwise OvO or shared
 two-class models), `tailor_multinomial` (shared OvO/OvR with at least three
 classes), and `tailor_linear` or `isotonic_numeric` (regression). Tailor methods
-need `tailor` and `probably`; Sigmoid and reference isotonic do not. Tailor's
+need `tailor` and `probably`; Sigmoid and numeric isotonic do not. Tailor's
 multinomial P fit has a fixed 100-iteration limit and fails the composition if
 it does not converge; changing the B engine's `maxit` does not change that limit.
 
@@ -309,7 +322,7 @@ fitted <- calibrated_workflow(boosted, "truth", seed = 42) |>
 |:----------|:------------------------------------------|
 | Inductive or Cross source | Its analysis rows, or their B with postprocessing; never C |
 | Class pair | The analysis rows of that pair with its two original levels |
-| Full1 | All local fit rows (F), or its own B with postprocessing |
+| Full model (`Full1`) | All local fit rows (F), or its own B with postprocessing |
 | Search candidate | Its local training rows; held-out rows stay out |
 | Frozen workflow | None: no base training, only calibration |
 

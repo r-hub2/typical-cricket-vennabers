@@ -63,7 +63,7 @@ flip_truth <- function(data, rows) {
 }
 
 testthat::test_that("local grid search stays inside B, leaves P and C out and keeps nested candidates fixed", {
-  for (pkg in c("tune", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "tailor", "probably")
   d <- grid_binary_data()
   base <- grid_tuned_base(d)
   post <- list(method = "tailor_logistic", strategy = "holdout", splits = positional_holdout)
@@ -127,7 +127,7 @@ testthat::test_that("local grid search stays inside B, leaves P and C out and ke
 })
 
 testthat::test_that("every inner B, including each F pair, runs its own search", {
-  testthat::skip_if_not_installed("tune")
+  skip_if_no_integration("tune")
   d <- grid_binary_data()
   base <- grid_tuned_base(d)
   post <- list(method = "sigmoid", sigmoid_input = "probability", strategy = "ensemble", splits = positional_ensemble)
@@ -166,7 +166,7 @@ testthat::test_that("every inner B, including each F pair, runs its own search",
 })
 
 testthat::test_that("postprocessing grid covers Cross, full and both strategies with complete cost records", {
-  for (pkg in c("tune", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "tailor", "probably")
   d <- grid_binary_data(400L)
   base <- grid_tuned_base(d)
   expected <- c(two_stage.holdout.matched = 10L, two_stage.holdout.full = 15L,
@@ -209,7 +209,7 @@ grid_multiclass_data <- function(n = 360L, k = 3L) {
 }
 
 testthat::test_that("pairwise joint grid with postprocessing selects in every local pair B", {
-  for (pkg in c("tune", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "tailor", "probably")
   d <- grid_multiclass_data(900L)[c("row_id", "x", "truth")]
   base <- grid_tuned_base(d)
   post <- list(method = "tailor_logistic", strategy = "ensemble", v = 2)
@@ -243,7 +243,8 @@ testthat::test_that("pairwise joint grid with postprocessing selects in every lo
   testthat::expect_true(all(is.finite(as.matrix(predict(fitted, d, type = "prob")))))
   # Without local resamples the pairwise grid cannot fall back to a global choice.
   args$tuning$model$resamples <- NULL
-  testthat::expect_error(do.call(calibrated_workflow, args), "resamples")
+  testthat::expect_error(do.call(calibrated_workflow, args),
+    "`tuning$model$resamples` must be an rset or function of local data.", fixed = TRUE)
   args$tuning <- list(strategy = "two_stage", model = model)
   two <- venn_abers_tuning(generics::fit(do.call(calibrated_workflow, args), d))
   testthat::expect_null(two$joint)
@@ -252,7 +253,7 @@ testthat::test_that("pairwise joint grid with postprocessing selects in every lo
 })
 
 testthat::test_that("shared multiclass calibration grid keeps S out of every final B and P", {
-  for (pkg in c("tune", "tailor", "probably", "nnet")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "tailor", "probably", "nnet")
   d <- grid_multiclass_data(2400L)
   base <- grid_tuned_base(d, parsnip::multinom_reg(penalty = .1) |> parsnip::set_engine("nnet", trace = FALSE, maxit = 1000))
   for (strategy in c("joint", "two_stage")) {
@@ -284,7 +285,7 @@ testthat::test_that("shared multiclass calibration grid keeps S out of every fin
 })
 
 testthat::test_that("regression grids choose inside B for isotonic and linear Tailor", {
-  for (pkg in c("tune", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "tailor", "probably")
   d <- withr::with_seed(8, {
     x <- rnorm(240)
     data.frame(row_id = seq_len(240), x = x, truth = 3 + x - .5 * x^2 + rnorm(240, sd = .5))
@@ -314,18 +315,19 @@ testthat::test_that("regression grids choose inside B for isotonic and linear Ta
 })
 
 testthat::test_that("tuned postprocessing validates static plans and has no final fallback", {
-  for (pkg in c("tune", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "tailor", "probably")
   d <- grid_binary_data()
   base <- grid_tuned_base(d)
   model <- list(method = "grid", grid = data.frame(degree = c(1L, 2L)), resamples = unstratified_selection)
   static <- list(method = "tailor_logistic", strategy = "holdout",
     splits = rsample::initial_split(d[seq_len(180), ], prop = .7))
   testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = static,
-    tuning = list(strategy = "joint", model = model)), "provider function")
+    tuning = list(strategy = "joint", model = model)),
+      "requires a `postprocessing$splits` provider function or prop/v.", fixed = TRUE)
   testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = static, loss = tune::tune("va_loss"),
     tuning = list(strategy = "two_stage", model = model, selection_prop = .2,
       calibration = list(method = "grid", grid = data.frame(va_loss = "log"), resamples = unstratified_selection))),
-    "provider function")
+    "requires a `postprocessing$splits` provider function or prop/v.", fixed = TRUE)
   testthat::expect_s3_class(calibrated_workflow(base, "truth", postprocessing = static,
     tuning = list(strategy = "two_stage", model = model)), "workflow")
   # Every candidate succeeds on the smaller selection data; the selected final
@@ -343,12 +345,12 @@ testthat::test_that("tuned postprocessing validates static plans and has no fina
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", seed = 1,
     tuning = list(strategy = "two_stage", model = model),
     postprocessing = list(method = "sigmoid", sigmoid_input = "probability", strategy = "holdout", prop = .25)), d),
-    "Holdout1 sigmoid.*planned final B failure")
+    "^Inductive1 / Holdout1 sigmoid .*: planned final B failure$")
   testthat::expect_identical(sum(sizes > 120L), 1L)
 })
 
 testthat::test_that("each B search has its own RNG stream, so another B's data cannot shift it", {
-  for (pkg in c("tune", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "tailor", "probably")
   d <- grid_binary_data(360L)
   base <- grid_tuned_base(d)
   # Three positional VA folds: P of Fold3 (end of the second block) lies in B of Fold1.
@@ -375,7 +377,7 @@ testthat::test_that("each B search has its own RNG stream, so another B's data c
 })
 
 testthat::test_that("pairwise joint calibration selection and GLM-link Sigmoid work with local searches", {
-  for (pkg in c("tune", "tailor", "probably")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "tailor", "probably")
   d <- grid_multiclass_data(1200L)[c("row_id", "x", "truth")]
   base <- grid_tuned_base(d)
   config <- list(strategy = "joint", selection_prop = .5,
@@ -400,7 +402,7 @@ testthat::test_that("pairwise joint calibration selection and GLM-link Sigmoid w
 })
 
 testthat::test_that("postprocessed Grid searches exclude S and held P/C predictors with learned recipes", {
-  for (pkg in c("tune", "recipes", "rpart")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune", "rpart")
   d <- withr::with_seed(84, data.frame(x = rnorm(480), truth = rnorm(480)))
   base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ x, d) |>
     recipes::step_normalize(x) |> recipes::step_poly(x, degree = tune::tune("degree"))) |>
@@ -461,7 +463,7 @@ testthat::test_that("postprocessed Grid searches exclude S and held P/C predicto
 })
 
 testthat::test_that("Grid excludes incomplete inner ensembles, isolates reports and keeps stable ties", {
-  for (pkg in c("tune", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tune")
   d <- withr::with_seed(8, data.frame(x = rnorm(240), truth = rnorm(240)))
   base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ x, d) |>
     recipes::step_poly(x, degree = tune::tune("degree"))) |>

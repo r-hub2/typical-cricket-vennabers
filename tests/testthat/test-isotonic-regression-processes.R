@@ -7,18 +7,20 @@ testthat::test_that("isotonic rejects incompatible methods and undersized P befo
   post <- list(method = "isotonic_numeric", strategy = "holdout", splits = function(data)
     rsample::make_splits(list(analysis = 1:15, assessment = 16L), data))
   spec <- calibrated_workflow(base, "truth", splits = va, postprocessing = post)
-  testthat::expect_error(generics::fit(spec, d), "isotonic_numeric B/P plan:.*at least 2")
+  testthat::expect_error(generics::fit(spec, d),
+    "Inductive1 / Holdout1 isotonic_numeric B/P plan: P has 1 rows; requires at least 2.", fixed = TRUE)
   classified <- workflows::workflow() |> workflows::add_formula(group ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
   testthat::expect_error(generics::fit(calibrated_workflow(classified, "group",
     postprocessing = list(method = "isotonic_numeric", strategy = "holdout", prop = .3)),
-    transform(d, group = factor(rep(c("a", "b"), 12)))), "isotonic_numeric.*model classes require")
-  if (requireNamespace("tailor", quietly = TRUE) && requireNamespace("probably", quietly = TRUE)) {
-    with_post <- workflows::add_tailor(base, tailor::tailor() |>
-      tailor::adjust_numeric_calibration(method = "linear", smooth = FALSE))
-    testthat::expect_error(calibrated_workflow(with_post, "truth",
-      postprocessing = post), "isotonic_numeric requires a base workflow without a postprocessor")
-  }
+    transform(d, group = factor(rep(c("a", "b"), 12)))),
+      "isotonic_numeric B/P plan: 2 model classes require explicitly selecting tailor_logistic.", fixed = TRUE)
+
+  skip_if_no_packages("tailor", "probably")
+  with_post <- workflows::add_tailor(base, tailor::tailor() |>
+    tailor::adjust_numeric_calibration(method = "linear", smooth = FALSE))
+  testthat::expect_error(calibrated_workflow(with_post, "truth",
+    postprocessing = post), "isotonic_numeric requires a base workflow without a postprocessor", fixed = TRUE)
 })
 
 testthat::test_that("isotonic B, P and C learning roles remain separate", {
@@ -56,7 +58,8 @@ testthat::test_that("isotonic B, P and C learning roles remain separate", {
   testthat::expect_false(identical(workflows::extract_recipe(base_fit(current))$steps,
                                    workflows::extract_recipe(base_fit(original))$steps))
   bad <- d; bad$truth[30L] <- Inf
-  testthat::expect_error(generics::fit(spec, bad), "regression truth")
+  testthat::expect_error(generics::fit(spec, bad),
+    "`truth regression truth` must be a numeric vector of finite values.", fixed = TRUE)
 })
 
 testthat::test_that("isotonic installed example and RDS predict in fresh R without learning", {
@@ -87,19 +90,16 @@ testthat::test_that("isotonic installed example and RDS predict in fresh R witho
     state <- workflows::extract_fit_engine(case$fit)
     testthat::expect_identical(calls$n, if (n) length(state$models) else 0L)
   }
-  saved <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(saved, script, log)), add = TRUE)
+  saved <- tempfile(fileext = ".rds")
+  on.exit(unlink(saved), add = TRUE)
   saveRDS(cases, saved)
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers); loadNamespace('workflows'); loadNamespace('recipes')",
+  run_vennabers_process(c(
+    "loadNamespace('workflows'); loadNamespace('recipes')",
     "guard <- function(...) stop('Unexpected learning')",
     "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
     "trace('prep.recipe', where=asNamespace('recipes'), tracer=quote(stop('Unexpected learning')), print=FALSE)",
     paste0("snapshot <- ", paste(deparse(snapshot), collapse = "\n")),
     paste0("cases <- readRDS(", deparse(saved), ")"),
     "for (case in cases) stopifnot(identical(case$expected, snapshot(case$fit, case$new, case$schema)))"
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(readLines(log), collapse = "\n"))
+  ))
 })

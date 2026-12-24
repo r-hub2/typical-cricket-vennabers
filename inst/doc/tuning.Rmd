@@ -169,8 +169,10 @@ venn_abers_tuning(bayes_fit)$models$Inductive1$selected
 The implementation advances native `tune_bayes()` one step at a time. Only
 complete valid candidates inform the next Gaussian process; failed, dropped
 and repeated proposals still spend iteration budget and count toward
-`no_improve`. `uncertain = Inf` and saved predictions are required. Elapsed-time
-limits are checked between complete steps. With calibration Bayes tuning,
+`no_improve`. `uncertain = Inf` and saved predictions are required. Without
+`control`, the search uses `tune::control_bayes(save_pred = TRUE)` with a seed
+drawn under the constructor's `seed`, so the same `seed` repeats the search in a
+new session. Elapsed-time limits are checked between complete steps. With calibration Bayes tuning,
 also supply its `param_info`, resamples and one of `selection_prop` or
 `selection_split`, just as for Grid selection.
 
@@ -194,10 +196,20 @@ tune::collect_notes(evaluation)
 ```
 
 Review notes as well as metrics: a summary over only successful folds is not
-a complete evaluation. Fix failed folds before comparing procedures. For
+a complete evaluation. Fix failed folds before comparing procedures.
+`collect_notes()` and tune's "There were issues" summary cover only the outer
+fits. The inner searches print nothing and keep their own notes in each
+fit's tuning record, for example
+`tune::collect_notes(venn_abers_tuning(joint_fit)$calibration$native)`; to
+see them for an outer fold, return that record from a
+`control_resamples(extract = ...)` function. A search `control` with
+`verbose = TRUE` (or `verbose_iter = TRUE` for Bayes) prints tune's progress
+for that search as usual. For
 parallel outer resampling, make sure workers load `vennabers` and the required
 engine namespaces. Inner search parallelism is disabled. Seed outer plans
-separately from the constructor's local `seed`.
+separately from the constructor's local `seed`. To debug an odd fold, refit its
+analysis rows with `fit()`: with the same `seed`, the fit equals the one inside
+`fit_resamples()`, whatever RNG kind your session or tune uses.
 
 Here we preselect the joint Grid specification for demonstration. In an
 application, compare candidate procedures using the outer results, freeze
@@ -243,7 +255,7 @@ pairwise training, ensembles and full-model transfer multiply the work.
 
 Runnable larger examples are installed with the package:
 
-```{r further-examples}
+```{r further-examples, eval=FALSE}
 system.file("examples", c("regression-grid.R", "shared-multiclass-grid.R",
   "pairwise-grid.R", "postprocessing-grid.R", "postprocessing-bayes.R"),
   package = "vennabers")

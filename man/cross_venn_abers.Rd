@@ -16,8 +16,10 @@ cross_venn_abers(truth, probability, fold, precision = NULL, method = "ovo")
   \item{fold}{An aligned vector of non-empty, non-missing character labels
   or finite positive whole-number numeric/integer IDs. Character matching is
   literal, without trimming or case folding. Numeric IDs match their Base R
-  \code{as.character} representations. Repeated IDs indicate membership in
-  the same fold. Factors and logical IDs are not supported.}
+  \code{as.character} representations, which keep 15 significant digits;
+  numeric IDs that differ but share that representation are an error, so use
+  character labels or whole numbers below \code{1e15}. Repeated IDs indicate
+  membership in the same fold. Factors and logical IDs are not supported.}
   \item{precision}{\code{NULL} (default) disables rounding. Otherwise, one
   finite numeric whole number, including zero or negative values, used for
   native R rounding of calibration probabilities in every fold. See
@@ -76,6 +78,9 @@ each fold receives equal aggregation weight regardless of its size. There is
 no separate empty-fold declaration. Use \code{venn_abers()} for one calibration
 set.
 
+The function takes no observation weights and has no formula or data-frame
+interface. For numeric outcomes use \code{\link{cross_venn_abers_regression}}.
+
 Each fold model must exclude its calibration fold from the entire learned
 training pipeline, including preprocessing and tuning. That same model must
 produce both its fold's out-of-fold probabilities and its corresponding named
@@ -89,22 +94,11 @@ prove model provenance, training exclusion, absence of leakage, unique
 underlying observations, or semantic row alignment.
 
 Cross output defaults to a regularized probability. Classes and individual
-fold results are available via \code{\link{predict.cross_venn_abers}}. There is
-no aggregate interval. Geometric aggregate endpoints can cross.
+fold results are available via \code{\link{predict.cross_venn_abers}}. No
+aggregate bounds are returned. Geometric aggregate endpoints can cross.
 Neither those endpoints nor the combined point inherit the IVAP
 perfect-calibration guarantee. They are not confidence intervals, and score
 improvement is not guaranteed on every data set.
-}
-\section{Unsupported inputs and features}{
-Package-managed predictive-model fitting, fold generation, preprocessing,
-tuning or resampling; repeated or overlapping partitions; regression calibration; separate
-pairwise model training or pair-specific fold plans; observation weights; alternate event-class selection;
-automatic coercion or missing-value handling; fold-size weighting or pooling;
-public aggregate endpoints; formula or data-frame cross
-interfaces; tidymodels/yardstick integrations; and new metrics, smoothing or
-plotting features are not supported. Only Base R and standard R distribution
-packages are needed. Installation and acceptance require neither Python nor
-networking; Python reference-fixture regeneration is optional and separate.
 }
 \section{Multiclass with a shared fold plan}{
 Factor levels fix the global class order. Supply one out-of-fold class matrix
@@ -112,7 +106,9 @@ and a shared fold vector. All classes must be observed globally; individual
 folds may omit classes. Each OvO pair must have at least one observation in
 every fold. Empty pairs fail with their class names and fold ID; singleton
 and single-class binary subcalibrations are allowed. OvR uses every row in
-each fold. No pair-specific training plans are introduced.
+each fold. All pairs share the one fold plan; to train a separate model per
+class pair, use \code{\link{calibrated_workflow}} with
+\code{model_training = "pairwise"}.
 
 Class matrices must have finite entries in \code{[0, 1]} and row sums within
 \code{1e-8} of one; accepted rows are normalized. In OvO, pair normalization
@@ -167,7 +163,7 @@ library(vennabers)
 
 # Precomputed out-of-fold probabilities from two retained multiclass models.
 # Model A excluded rows 1:2; model B excluded rows 3:6, including preprocessing
-# and tuning. Retain both models yourself. No model is trained by this package.
+# and tuning. Retain both models yourself; cross_venn_abers() trains no model.
 classes <- c("cat", "dog", "bird")
 truth <- factor(c("cat", "dog", "cat", "bird", "dog", "bird"), levels = classes)
 fold <- c("A", "A", "B", "B", "B", "B")
@@ -229,7 +225,7 @@ local({
 })
 # One shared fold plan serves all pairs/classes. Fold A lacks bird but every
 # OvO pair remains nonempty. Empty pairs fail with the pair and fold identified.
-# Endpoints describe binary subproblems, with no aggregate confidence interval.
+# Endpoints describe binary subproblems; there are no aggregate bounds.
 # Manual Cross multiclass is an R extension; Python has no matching public
 # manual whole-procedure API. Numerical tests reconstruct binary components.
 }

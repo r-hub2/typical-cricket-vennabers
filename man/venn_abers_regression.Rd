@@ -58,8 +58,12 @@ All vectors align by position, regardless of names. Negative values and values
 outside \eqn{[0,1]} are valid; numeric 0/1 truth remains regression. Factors,
 logical values, matrices, lists, classed vectors, missing/nonfinite values,
 length mismatches and invalid options are rejected. Inputs are never rounded,
-clipped or silently removed. Tied predictions and new predictions beyond the
-calibration prediction range are supported.
+clipped or silently removed, and there are no observation weights. Tied
+predictions and new predictions beyond the calibration prediction range are
+supported.
+Fit time grows roughly linearly with the number of distinct calibration
+predictions, as described under \emph{Large calibration sets} in
+\code{\link{venn_abers}}; there is no rounding option to reduce them.
 
 For sorted outcomes \eqn{y_{(1)},\ldots,y_{(k)}}, set \eqn{a=y_{(m)}} and
 \eqn{b=y_{(k-m+1)}}. The lower calibration replaces outcomes below \eqn{a}
@@ -73,7 +77,9 @@ For endpoints \eqn{L,U}, use weights \eqn{w_L=L-a}, \eqn{w_U=b-U} and point
 \eqn{(w_LL+w_UU)/(w_L+w_U)}. Only when both weights are exactly zero is the
 midpoint used, including for nonconstant outcomes. Small positive weights use
 the weighted merger. Constant outcomes and coincident endpoints return their
-common finite value. Arithmetic is scaled to avoid avoidable overflow.
+common finite value. Arithmetic is scaled to avoid avoidable overflow. The
+weighted merger is the approximate minimax merger; the exact one is not
+available.
 
 The theoretical setting assumes IID observations and a base model determined
 independently of calibration observations, including preprocessing and tuning.
@@ -90,8 +96,6 @@ defects are checked with reflected upper components and independent isotonic
 calculations; undefined reference point results use the explicit contract above.
 See \file{tests/testthat/extdata/regression-reference.md} in the source package
 for provenance.
-Package-managed training, automatic splits, new regression score/plot functions,
-exact minimax, observation weights and rounding options are not provided.
 }
 \seealso{\code{vignette("method", package = "vennabers")} for the theory and
 its limits, \code{vignette("manual-calibration", package = "vennabers")}

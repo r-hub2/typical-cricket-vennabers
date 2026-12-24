@@ -25,7 +25,7 @@ adapter_multiclass <- function() {
 }
 
 testthat::test_that("a binary callback carries pairwise OvO on each pair's rows and original levels", {
-  skip_if_no_integration()
+  skip_if_no_integration("nnet", "tune")
   e <- adapter_factories()
   d <- adapter_multiclass()
   native <- e$base(parsnip::logistic_reg(engine = "glm"), d$train)
@@ -57,16 +57,16 @@ testthat::test_that("a binary callback carries pairwise OvO on each pair's rows 
     "truth", classification = "ovo", model_training = "pairwise", method = "cross", v = 2, seed = 1), d$train)
   half <- function(object, new_data) matrix(.5, nrow(new_data), 2L, dimnames = list(NULL, object))
   testthat::expect_error(only(function(x, y) if (identical(levels(y), c("a", "c"))) stop("pair broke") else levels(y), half),
-    "pair_2 Fold1 base workflow training: model_adapter\\(\\) `fit` callback: pair broke")
+    "pair_2 Fold1 base workflow training: model_adapter() `fit` callback: pair broke", fixed = TRUE)
   testthat::expect_error(only(function(x, y) levels(y),
     function(object, new_data) if (identical(object, c("b", "c"))) stop("no pair") else half(object, new_data)),
-    "pair_3 Fold1 base workflow probability prediction.*model_adapter\\(\\) `predict` callback: no pair")
+    "^pair_3 Fold1 base workflow probability prediction .*: model_adapter\\(\\) `predict` callback: no pair$")
   testthat::expect_error(only(function(x, y) levels(y), function(object, new_data) half(c("a", "b"), new_data)),
-    "pair_2 Fold1 base workflow probability prediction.*returned column for unknown class .b.")
+    "^pair_2 Fold1 base workflow probability prediction .*returned column for unknown class 'b'")
 })
 
 testthat::test_that("adapter postprocessing keeps its B/P roles and inner ensembles", {
-  skip_if_no_integration("tailor", "probably", "nnet")
+  skip_if_no_integration("tailor", "probably", "nnet", "tune")
   e <- adapter_factories()
   binary <- list(train = e$binary[1:160, ], new = e$binary[161:200, c("x", "z")])
   multi <- adapter_multiclass()
@@ -120,7 +120,7 @@ testthat::test_that("adapter postprocessing keeps its B/P roles and inner ensemb
   failing <- model_adapter("classification", second, rlang::eval_tidy(e$glm_adapter()$eng_args$parameters)$predict)
   testthat::expect_error(generics::fit(calibrated_workflow(e$base(failing, binary$train), "truth", seed = 1,
     postprocessing = list(method = "sigmoid", sigmoid_input = "probability", strategy = "ensemble", v = 2L)), binary$train),
-    "Inductive1 / Fold2 sigmoid \\(B=64, P=64\\): model_adapter\\(\\) `fit` callback: inner two")
+    "Inductive1 / Fold2 sigmoid (B=64, P=64): model_adapter() `fit` callback: inner two", fixed = TRUE)
   # Task and method rules are unchanged: the adapter fails exactly like its native engine.
   rejects <- function(adapter, native, data, ...) {
     message <- function(spec) tryCatch({
@@ -142,7 +142,7 @@ testthat::test_that("adapter postprocessing keeps its B/P roles and inner ensemb
 })
 
 testthat::test_that("glm_link stays reserved for the native GLM engine", {
-  skip_if_no_integration()
+  skip_if_no_integration("nnet", "tune")
   e <- adapter_factories()
   binary <- e$binary[1:160, ]
   multi <- adapter_multiclass()$train
@@ -151,17 +151,17 @@ testthat::test_that("glm_link stays reserved for the native GLM engine", {
     post <- c(list(method = "sigmoid", sigmoid_input = "glm_link", strategy = strategy),
               if (strategy == "holdout") list(prop = .3) else list(v = 2L))
     testthat::expect_error(calibrated_workflow(e$base(e$glm_adapter(), binary), "truth", postprocessing = post),
-                           "sigmoid glm_link B requires a binomial GLM workflow")
+                           "sigmoid glm_link B requires a binomial GLM workflow", fixed = TRUE)
     testthat::expect_error(calibrated_workflow(e$base(e$glm_adapter(), multi), "truth", classification = "ovo",
                                                model_training = "pairwise", postprocessing = post),
-                           "sigmoid glm_link B requires a binomial GLM workflow")
+                           "sigmoid glm_link B requires a binomial GLM workflow", fixed = TRUE)
   }
   testthat::expect_no_error(calibrated_workflow(e$base(parsnip::logistic_reg(engine = "glm"), binary), "truth",
     postprocessing = list(method = "sigmoid", sigmoid_input = "glm_link", strategy = "holdout", prop = .3)))
 })
 
 testthat::test_that("grid and Bayes searches tune calibration and recipe parameters, never callbacks", {
-  skip_if_no_integration("tune", "yardstick", "dials")
+  skip_if_no_integration("nnet", "tune", "yardstick", "dials")
   e <- adapter_factories()
   d <- e$binary[1:160, ]
   new <- e$binary[161:200, c("x", "z")]
@@ -192,12 +192,12 @@ testthat::test_that("grid and Bayes searches tune calibration and recipe paramet
   testthat::expect_identical(nrow(generics::tune_args(e$glm_adapter())), 0L)
   testthat::expect_error(calibrated_workflow(tuned(e$glm_adapter()), "truth", tuning = list(strategy = "two_stage",
     model = list(method = "grid", grid = data.frame(degree = 1:2, penalty = c(.1, .2)), resamples = folds))),
-    "needs rows with exactly these ID columns: degree")
+    "needs rows with exactly these ID columns: degree", fixed = TRUE)
   testthat::expect_error(calibrated_workflow(e$base(e$glm_adapter(), d), "truth", tuning = list(strategy = "two_stage",
     model = list(method = "grid", grid = data.frame(penalty = c(.1, .2)), resamples = folds))),
-    "`tuning\\$model` is required exactly when the base workflow has tune\\(\\) placeholders")
+    "`tuning$model` is required exactly when the base workflow has tune() placeholders", fixed = TRUE)
   spec <- e$glm_adapter()
   testthat::expect_identical(stats::update(spec), spec)
   testthat::expect_error(stats::update(e$glm_adapter(), penalty = 1),
-    "model_adapter\\(\\) specs have no tunable or replaceable parameters")
+    "model_adapter() specs have no tunable or replaceable parameters", fixed = TRUE)
 })

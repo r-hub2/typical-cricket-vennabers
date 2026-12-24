@@ -1,11 +1,11 @@
 testthat::test_that("Tailor holdouts produce complete native outer results", {
-  for (pkg in c("tailor", "probably", "tune", "yardstick", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably", "tune", "yardstick")
   source(system.file("examples", "tailor-holdout.R", package = "vennabers"), local = new.env())
   testthat::expect_true(TRUE)
 })
 
 testthat::test_that("Tailor schemas and full predictive state survive fresh R without learning", {
-  for (pkg in c("workflows", "tailor", "probably", "recipes")) testthat::skip_if_not_installed(pkg)
+  skip_if_no_integration("tailor", "probably")
   original <- data.frame(x = sin(1:160), truth = factor(rep(c("a b", "a.b", "a.b", "a b"), 40)))
   names(original) <- c("input value", ".pred_class")
   schema <- venn_abers_schema(original, ".pred_class", event_level = "second")
@@ -35,12 +35,10 @@ testthat::test_that("Tailor schemas and full predictive state survive fresh R wi
     testthat::expect_true(all(c("tailor", "probably") %in% names(workflows::extract_fit_engine(fit)$versions)))
     records[[method]] <- list(fit = fit, new = new, expected = outputs(fit, new))
   }
-  rds <- tempfile(fileext = ".rds"); script <- tempfile(fileext = ".R"); log <- tempfile()
-  on.exit(unlink(c(rds, script, log)), add = TRUE)
+  rds <- tempfile(fileext = ".rds")
+  on.exit(unlink(rds), add = TRUE)
   saveRDS(records, rds)
-  writeLines(c(
-    paste0(".libPaths(", paste(deparse(.libPaths()), collapse = ""), ")"),
-    "library(vennabers)",
+  run_vennabers_process(c(
     "guard <- function(...) stop('Unexpected learning or plan resolution')",
     "loadNamespace('workflows'); loadNamespace('tailor')",
     "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
@@ -49,7 +47,5 @@ testthat::test_that("Tailor schemas and full predictive state survive fresh R wi
     paste0("outputs <- ", paste(deparse(outputs), collapse = "\n")),
     paste0("records <- readRDS(", deparse(rds), ")"),
     "for (r in records) stopifnot(identical(r$expected, outputs(r$fit, r$new)))"
-  ), script)
-  status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script)), stdout = log, stderr = log)
-  testthat::expect_equal(status, 0L, info = paste(readLines(log), collapse = "\n"))
+  ))
 })

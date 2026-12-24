@@ -39,16 +39,17 @@ local({
   explicit <- generics::fit(calibrated_workflow(base, "truth", splits = split), data)
   stopifnot(identical(venn_abers_details(automatic, data), venn_abers_details(explicit, data)))
 
-  error <- function(expr, pattern) {
+  error <- function(expr, text) {
     result <- tryCatch(force(expr), error = identity)
-    stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result)))
+    stopifnot(inherits(result, "error"), grepl(text, conditionMessage(result), fixed = TRUE))
   }
   for (arg in list(list(calibration_prop = .2), list(strata = NULL), list(strata = FALSE))) {
     error(do.call(calibrated_workflow, c(list(base, "truth", splits = split), arg)), "cannot be combined")
   }
-  error(calibrated_workflow(base, "truth", splits = list(split)), "rsplit")
+  error(calibrated_workflow(base, "truth", splits = list(split)),
+    "`splits` must be NULL, an IID holdout rsplit, or a function of local data.")
   for (seed in list(NA_real_, Inf, c(1, 2), .5, "1", .Machine$integer.max + 1)) {
-    error(calibrated_workflow(base, "truth", seed = seed), "seed")
+    error(calibrated_workflow(base, "truth", seed = seed), "`seed` must be NULL or one integer in R's seed range.")
   }
   # The selected raw columns are canonical; unused columns/container/row names are not identity.
   foreign <- data
@@ -61,7 +62,8 @@ local({
   changed_target <- data
   changed_target$truth[1] <- data$truth[2]
   for (bad in list(foreign, reordered, changed_type, changed_levels, changed_target)) {
-    error(generics::fit(calibrated_workflow(base, "truth", splits = split), bad), "data binding")
+    error(generics::fit(calibrated_workflow(base, "truth", splits = split), bad),
+      "Split data binding does not match the local selected raw data")
   }
   same <- tibble::as_tibble(data[c("truth", "x")])
   same$unused <- seq_len(nrow(same))
@@ -69,21 +71,25 @@ local({
   stopifnot(identical(predict(explicit, data, type = "prob"), predict(fit_same, data, type = "prob")))
   bad <- split
   bad$data <- NULL
-  error(generics::fit(calibrated_workflow(base, "truth", splits = bad), data), "data binding")
+  error(generics::fit(calibrated_workflow(base, "truth", splits = bad), data), "Split data binding must be a data frame.")
   for (indices in list(c(1, 1), c(0, 1), c(1, 81), c(1, NA), c(1, Inf), c(1, 2.5), numeric())) {
     bad <- split
     bad$in_id <- indices
     bad$out_id <- 41:80
-    error(generics::fit(calibrated_workflow(base, "truth", splits = bad), data), "partition")
+    error(generics::fit(calibrated_workflow(base, "truth", splits = bad), data),
+      "Inductive1 must partition all rows into nonempty")
   }
   for (held in list(40:80, 42:80)) {
     bad <- rsample::make_splits(list(analysis = 1:40, assessment = held), data)
-    error(generics::fit(calibrated_workflow(base, "truth", splits = bad), data), "partition")
+    error(generics::fit(calibrated_workflow(base, "truth", splits = bad), data),
+      "Inductive1 must partition all rows into nonempty")
   }
   bad <- split
   class(bad) <- c("group_initial_split", class(bad))
-  error(generics::fit(calibrated_workflow(base, "truth", splits = bad), data), "IID holdout")
-  error(generics::fit(calibrated_workflow(base, "truth", splits = function(data) 1:10), data), "IID holdout")
+  error(generics::fit(calibrated_workflow(base, "truth", splits = bad), data),
+    "`splits` must supply an Inductive IID holdout from initial_split() or make_splits().")
+  error(generics::fit(calibrated_workflow(base, "truth", splits = function(data) 1:10), data),
+    "`splits` must supply an Inductive IID holdout from initial_split() or make_splits().")
 
   other <- data
   other$x <- other$x / 2
@@ -100,19 +106,22 @@ local({
     expected <- generics::fit(calibrated_workflow(base, "truth", predictors = "x", splits = expected_split), d)
     stopifnot(identical(venn_abers_details(resolved, d), venn_abers_details(expected, d)))
   }
-  error(resolver(foreign), "No prepared plan")
+  error(resolver(foreign), "No prepared plan matches the local selected raw data.")
   conflict <- rsample::make_splits(list(analysis = 1:60, assessment = 61:80), data)
   error(local_calibration_splits(list(split, conflict), names(data)), "entries 1 and 2")
   # Order of positions is part of the plan, even if their sets agree.
   conflict <- split
   conflict$in_id <- rev(conflict$in_id)
-  error(local_calibration_splits(list(split, conflict), names(data)), "Conflicting")
+  error(local_calibration_splits(list(split, conflict), names(data)),
+    "Conflicting prepared plans for identical local data in entries 1 and 2.")
   # Check every entry, including entries unrelated to the first lookup.
   bad <- other_split
   bad$in_id <- c(1L, 1L)
   error(local_calibration_splits(list(split, bad), names(data)), "Prepared entry 2")
-  error(local_calibration_splits(list(split), c("x", "missing")), "missing selected")
-  error(generics::fit(calibrated_workflow(base, "truth", splits = resolver), data[1:60, ]), "No prepared plan")
+  error(local_calibration_splits(list(split), c("x", "missing")),
+    "Prepared entry 1: Split data binding is missing selected raw columns: missing.")
+  error(generics::fit(calibrated_workflow(base, "truth", splits = resolver), data[1:60, ]),
+    "No prepared plan matches the local selected raw data.")
   # Equal observations remain separate positions; row names are immaterial.
   duplicates <- data[rep(1:20, 2), ]
   duplicate_split <- rsample::make_splits(list(analysis = 1:20, assessment = 21:40), duplicates)
@@ -122,9 +131,11 @@ local({
 
   # Prepared mappings must bind every selected column, including outcome.
   partial <- local_calibration_splits(list(split), "x")
-  error(generics::fit(calibrated_workflow(base, "truth", splits = partial), changed_target), "canonical selected")
+  error(generics::fit(calibrated_workflow(base, "truth", splits = partial), changed_target),
+    "Prepared plan columns must match all canonical selected raw columns")
   partial <- local_calibration_splits(list(split), "truth")
-  error(generics::fit(calibrated_workflow(base, "truth", splits = partial), foreign), "canonical selected")
+  error(generics::fit(calibrated_workflow(base, "truth", splits = partial), foreign),
+    "Prepared plan columns must match all canonical selected raw columns")
   matrix_data <- data
   matrix_data$x <- cbind(sin(1:80), cos(1:80))
   matrix_split <- rsample::make_splits(list(analysis = 1:60, assessment = 61:80), matrix_data)
@@ -148,7 +159,8 @@ local({
   stopifnot(!identical(.Random.seed, before))
   broken <- function(data) { runif(1); stop("planned failure") }
   before <- .Random.seed
-  error(generics::fit(calibrated_workflow(base, "truth", splits = broken, seed = 123), data), "planned failure")
+  error(generics::fit(calibrated_workflow(base, "truth", splits = broken, seed = 123), data),
+    "inductive rsample split failed (nonempty training and calibration required): planned failure")
   stopifnot(identical(.Random.seed, before))
   rm(".Random.seed", envir = .GlobalEnv)
   generics::fit(model, data)

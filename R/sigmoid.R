@@ -21,20 +21,21 @@
 .sigmoid_input <- function(workflow, data, input, classes, role) {
   if (input == "probability") {
     p <- stats::predict(workflow, data, type = "prob")
-    .validate_base_probabilities(p, nrow(data), classes, paste("sigmoid", role))
+    p <- .validate_base_probabilities(p, nrow(data), classes, paste("sigmoid", role), row.names(data))
     return(as.double(p[[paste0(".pred_", classes[2L])]]))
   }
   # The public workflow path forges the recipe before requesting raw GLM links.
   x <- stats::predict(workflow, data, type = "raw", opts = list(type = "link"))
-  .validate_regression_vector(x, paste("sigmoid glm_link", role))
   if (length(x) != nrow(data)) stop("sigmoid ", role, " input must have one value per row.", call. = FALSE)
-  as.double(x)
+  .validate_base_numeric(x, paste("sigmoid glm_link", role), row.names(data))
 }
 
 .fit_sigmoid_workflow <- function(workflow, data, plan, domain, input, context) {
   model <- generics::fit(workflow, data[plan$B, , drop = FALSE])
   x <- .sigmoid_input(model, data[plan$P, , drop = FALSE], input, domain$classes, "P")
-  positive <- data[[domain$outcome]][plan$P] == domain$classes[2L]
+  usable <- .usable_P(x, data[plan$P, , drop = FALSE], domain, "sigmoid")
+  x <- x[usable]
+  positive <- data[[domain$outcome]][plan$P][usable] == domain$classes[2L]
   n1 <- sum(positive); n0 <- sum(!positive)
   target <- ifelse(positive, (n1 + 1) / (n1 + 2), 1 / (n0 + 2))
   scale <- max(abs(x))

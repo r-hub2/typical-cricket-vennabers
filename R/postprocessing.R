@@ -78,15 +78,9 @@
         if (!numeric) for (role in c("analysis", "assessment")) {
           rows <- pair[[role]]
           label <- if (role == "analysis") "B" else "P"
-          if (any(tabulate(local[[domain$outcome]][rows], nbins = length(domain$classes)) == 0L)) {
-            stop(label, " (", length(rows), " rows) must contain all model classes: ", paste(domain$classes, collapse = ", "), ".", call. = FALSE)
-          }
+          .validate_role_classes(local[[domain$outcome]][rows], label, domain$classes)
         }
-        minimum <- if (post$method %in% c("sigmoid", "isotonic_numeric")) 1L else k
-        if (length(pair$assessment) <= minimum) {
-          stop("P has ", length(pair$assessment), " rows; requires at least ", minimum + 1L,
-            if (!post$method %in% c("sigmoid", "isotonic_numeric")) paste0(" (more than design rank ", k, ")"), ".", call. = FALSE)
-        }
+        .validate_P_size(length(pair$assessment), post$method, k)
         pairs[[inner_id]] <- list(Q = Q, B = Q[pair$analysis], P = Q[pair$assessment],
           analysis = pair$analysis, assessment = pair$assessment)
       }
@@ -97,11 +91,36 @@
   folds
 }
 
-.fit_postprocessing <- function(workflow, data, fold, domain, settings, id, tuning_plan = NULL) {
+.validate_role_classes <- function(truth, label, classes) {
+  if (any(tabulate(truth, nbins = length(classes)) == 0L)) {
+    stop(label, " (", length(truth), " rows) must contain all model classes: ", paste(classes, collapse = ", "), ".", call. = FALSE)
+  }
+}
+
+.validate_P_size <- function(size, method, k) {
+  ranked <- !method %in% c("sigmoid", "isotonic_numeric")
+  minimum <- if (ranked) k else 1L
+  if (size <= minimum) {
+    stop("P has ", size, " rows; requires at least ", minimum + 1L,
+      if (ranked) paste0(" (more than design rank ", k, ")"), ".", call. = FALSE)
+  }
+}
+
+# The P rows with a base prediction, after repeating the plan's P checks on them.
+.usable_P <- function(prediction, data, domain, method) {
+  usable <- .usable_rows(prediction, "P", "P")
+  if (all(usable)) return(usable)
+  .warn_dropped(row.names(data)[!usable], length(usable), "P")
+  if (!is.null(domain$classes)) .validate_role_classes(data[[domain$outcome]][usable], "P", domain$classes)
+  .validate_P_size(sum(usable), method, if (is.null(domain$classes)) 2L else length(domain$classes))
+  usable
+}
+
+.fit_postprocessing <- function(workflow, data, fold, domain, settings, role, id, tuning_plan = NULL) {
   plans <- if (settings$postprocessing$strategy == "holdout") list(Holdout1 = fold$postprocessing) else
     fold$postprocessing
   pairs <- lapply(names(plans), function(j) {
-    .fit_postprocessing_pair(workflow, data, plans[[j]], fold, domain, settings, id, j,
+    .fit_postprocessing_pair(workflow, data, plans[[j]], fold, domain, settings, role, id, j,
       tuning_plan = tuning_plan)
   })
   names(pairs) <- names(plans)
@@ -117,19 +136,22 @@
     observed_base_fits = length(pairs), observed_postprocessor_fits = length(pairs))))
 }
 
-.fit_postprocessing_pair <- function(workflow, data, plan, fold, domain, settings, id, inner_id,
+.fit_postprocessing_pair <- function(workflow, data, plan, fold, domain, settings, role, id, inner_id,
                                      tuning_plan = NULL) {
   identity <- if (!is.null(domain$pair_id)) list(pair_id = domain$pair_id, pair_rows = domain$pair_rows) else list()
   method <- sub("^tailor_", "", settings$postprocessing$method)
   context <- paste0(.domain_label(domain, id), " / ", inner_id, " ", settings$postprocessing$method, " (B=", length(plan$B), ", P=", length(plan$P), ")")
   warnings <- character()
   selection <- NULL
+  # B convergence is not checked, as without postprocessing (#136): Venn-Abers
+  # validity does not depend on it. Engine warnings, such as glm's, get the
+  # fold, inner-pair and B/P context below and stay in the diagnostics.
   result <- tryCatch(withCallingHandlers({
     # Local search sees only B; the engine/recipe choice is fixed before P is used.
     # One draw per B gives each search its own stream: data-dependent draws of
     # another B's search (which may contain this P) cannot shift this one.
     search_seed <- if (!is.null(tuning_plan$model)) sample.int(.Machine$integer.max, 1L)
-    choose <- function() .choose_model(workflow, data[plan$B, , drop = FALSE], domain, settings, tuning_plan, id)
+    choose <- function() .choose_model(workflow, data[plan$B, , drop = FALSE], domain, settings, tuning_plan, role, id)
     selected <- if (is.null(search_seed)) choose() else withr::with_seed(search_seed, choose())
     workflow <- selected$workflow
     if (!is.null(selected$diagnostics)) {
@@ -140,25 +162,19 @@
     if (method == "isotonic_numeric") {
       base <- generics::fit(workflow, data[plan$B, , drop = FALSE])
       prediction <- .base_numeric(base, data[plan$P, , drop = FALSE], context)
-      truth <- data[[domain$outcome]][plan$P]
+      usable <- .usable_P(prediction, data[plan$P, , drop = FALSE], domain, "isotonic_numeric")
+      prediction <- prediction[usable]
+      truth <- data[[domain$outcome]][plan$P][usable]
       iso <- stats::isoreg(prediction, truth)
       sorted_rows <- order(prediction)
       distinct_support <- !duplicated(prediction[sorted_rows])
       knots <- list(x = prediction[sorted_rows][distinct_support], y = iso$yf[distinct_support])
-      model <- structure(list(workflow = base, isotonic = knots), class = "vennabers_isotonic_workflow")
-      result <- list(model = model)
+      result <- list(model = structure(list(workflow = base, isotonic = knots), class = "vennabers_isotonic_workflow"))
     } else if (method == "sigmoid") {
       result <- .fit_sigmoid_workflow(workflow, data, plan, domain, settings$postprocessing$sigmoid_input, context)
-      model <- result$model$workflow
     } else {
       result <- .fit_tailor_workflow(workflow, data[plan$B, , drop = FALSE],
         data[plan$P, , drop = FALSE], domain, method, context)
-      model <- result$model
-    }
-    engine <- workflows::extract_fit_engine(if (method == "isotonic_numeric") model$workflow else model)
-    if (is.list(engine) && (identical(engine$converged, FALSE) ||
-        inherits(engine, "nnet") && !isTRUE(engine$convergence == 0))) {
-      stop("B engine did not converge.", call. = FALSE)
     }
     result
   }, warning = function(w) {
@@ -185,7 +201,7 @@ predict.vennabers_isotonic_workflow <- function(object, newdata, type = "numeric
   if (!nrow(newdata)) return(tibble::tibble(.pred = numeric()))
   prediction <- .base_numeric(object$workflow, newdata, "isotonic_numeric")
   knots <- object$isotonic
-  adjusted <- if (length(knots$x) == 1L) rep(knots$y, length(prediction)) else
+  adjusted <- if (length(knots$x) == 1L) ifelse(is.na(prediction), NA_real_, knots$y) else
     stats::approx(knots$x, knots$y, xout = prediction, rule = 2)$y
   tibble::tibble(.pred = adjusted)
 }
@@ -211,7 +227,10 @@ predict.vennabers_ensemble <- function(object, newdata, type = if (is.null(objec
       .base_numeric(object$models[[j]], newdata, paste(object$context, "/", j))
     })
     values <- do.call(cbind, predictions)
-    return(tibble::tibble(.pred = vapply(seq_len(nrow(newdata)), function(i) .regression_mean(values[i, ]), 0)))
+    usable <- !.missing_rows(values)
+    averaged <- rep(NA_real_, nrow(values))
+    averaged[usable] <- .regression_mean_rows(values[usable, , drop = FALSE])
+    return(tibble::tibble(.pred = averaged))
   }
   probabilities <- lapply(object$inner_folds, function(j) {
     .base_probability(object$models[[j]], newdata, object$classes, NULL, paste(object$context, "/", j))

@@ -29,7 +29,7 @@ testthat::test_that("binary grid resolves a local model choice and predicts", {
                              selected$chosen)
   testthat::expect_equal(predict(repeated, data, type = "prob"),
                          predict(fitted, data, type = "prob"))
-  skip_if_no_integration("dials")
+  skip_if_no_integration("tune")
   config$model$grid <- 2L
   config$model$param_info <- dials::parameters(dials::new_quant_param(
     type = "integer", range = c(1L, 2L), inclusive = c(TRUE, TRUE),
@@ -153,7 +153,8 @@ testthat::test_that("grid input and candidate failures are strict", {
   testthat::expect_identical(venn_abers_tuning(fit)$models$Inductive1$chosen, "model_001")
   model$control <- tune::control_grid(save_pred = FALSE)
   testthat::expect_error(calibrated_workflow(base, "truth",
-    tuning = list(strategy = "joint", model = model)), "save_pred")
+    tuning = list(strategy = "joint", model = model)),
+      "`tuning$model$control` must be control_grid(save_pred = TRUE).", fixed = TRUE)
   model$control <- tune::control_grid(save_pred = TRUE, allow_par = FALSE)
   testthat::expect_s3_class(calibrated_workflow(base, "truth",
     tuning = list(strategy = "joint", model = model)), "workflow")
@@ -161,20 +162,23 @@ testthat::test_that("grid input and candidate failures are strict", {
   testthat::expect_error(calibrated_workflow(base, "truth", loss = tune::tune("degree"),
     tuning = list(strategy = "joint", model = model, selection_prop = .2,
       calibration = list(method = "grid", grid = data.frame(degree = "log"),
-        resamples = function(d) rsample::vfold_cv(d, v = 2)))), "unique")
+        resamples = function(d) rsample::vfold_cv(d, v = 2)))),
+          "Model/recipe and calibration tune() IDs must be nonempty and unique.", fixed = TRUE)
   fixed <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
   testthat::expect_error(calibrated_workflow(fixed, "truth",
     precision = tune::tune("rounding"),
     tuning = list(strategy = "joint", selection_prop = .2,
       calibration = list(method = "grid", grid = data.frame(rounding = "1"),
-        resamples = function(d) rsample::vfold_cv(d, v = 2)))), "precision")
+        resamples = function(d) rsample::vfold_cv(d, v = 2)))),
+          "Calibration precision grid allows only none, 0, 2 and -2.", fixed = TRUE)
   bad_split <- rsample::initial_split(data[-1L, ], prop = .7)
   config <- list(strategy = "joint", selection_split = bad_split,
     calibration = list(method = "grid", grid = data.frame(va_loss = "log"),
       resamples = function(d) rsample::vfold_cv(d, v = 2)))
   testthat::expect_error(generics::fit(calibrated_workflow(fixed, "truth",
-    loss = tune::tune("va_loss"), tuning = config), data), "binding")
+    loss = tune::tune("va_loss"), tuning = config), data),
+      "Split data binding does not match the local selected raw data", fixed = TRUE)
 })
 
 testthat::test_that("a failed selected final fit has no fallback candidate", {
@@ -190,7 +194,7 @@ testthat::test_that("a failed selected final fit has no fallback candidate", {
     names(p) <- paste0(".pred_", object$levels)
     p
   }
-  register_reference_engine("va_grid_final", "classification", "grid_final_fit", "grid_final_prob", "prob")
+  register_reference_engine("va_grid_final", "classification", grid_final_fit, grid_final_prob, "prob")
   spec <- parsnip::new_model_spec("va_grid_final", args = list(), eng_args = NULL,
                                   mode = "classification", method = NULL, engine = "reference")
   data <- data.frame(x = sin(seq_len(100) / 8), truth = factor(rep(c("yes", "no"), 50)))
@@ -199,7 +203,7 @@ testthat::test_that("a failed selected final fit has no fallback candidate", {
                 resamples = function(d) rsample::vfold_cv(d, v = 2, strata = truth, pool = 0))
   testthat::expect_error(generics::fit(calibrated_workflow(base, "truth", seed = 3,
     loss = tune::tune("va_loss"), tuning = list(strategy = "joint", selection_prop = .3,
-      calibration = calibration)), data), "planned final fit failure")
+      calibration = calibration)), data), "planned final fit failure", fixed = TRUE)
   testthat::expect_equal(sum(fit_sizes > 50L), 1L)
 })
 
@@ -246,7 +250,7 @@ testthat::test_that("a class metric uses the second event on tied probabilities"
     names(p) <- paste0(".pred_", object$levels)
     p
   }
-  register_reference_engine("va_grid_tie", "classification", "tie_fit", "tie_prob", "prob")
+  register_reference_engine("va_grid_tie", "classification", tie_fit, tie_prob, "prob")
   spec <- parsnip::new_model_spec("va_grid_tie", args = list(), eng_args = NULL,
                                   mode = "classification", method = NULL, engine = "reference")
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |> workflows::add_model(spec)

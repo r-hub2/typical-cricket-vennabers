@@ -1,6 +1,5 @@
-testthat::test_that("one-hot class matrices represent existing class decisions", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 error <- function(expr, pattern) {
   result <- tryCatch({force(expr); NULL}, error = identity)
   stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
@@ -11,6 +10,7 @@ one_hot <- function(classes, index) {
   result
 }
 
+testthat::test_that("one-hot class matrices represent existing class decisions", {
 # Manual binary: the logical event decision (`>= .5`) maps to FALSE/TRUE columns,
 # so an exact 0.5 tie lands in the event column TRUE.
 binary <- venn_abers(c(FALSE, TRUE, FALSE, TRUE), c(.2, .2, .8, .8))
@@ -32,6 +32,19 @@ for (method in c("ovo", "ovr")) {
   assert_conditions(all(tied == tied[1L, 1L]),
                     identical(venn_abers_one_hot(decision), one_hot(classes, c(1L, 1L))))
 }
+
+# Ties are resolved on the computed binary64 values (#145): bitwise-equal maxima
+# keep the first stored level, but a later class one ulp above wins, as when
+# exactly tied fractions pick up last-bit noise in coupling or normalization.
+class_decision <- vennabers:::.class_decision
+k4 <- c("c0", "c1", "c2", "c3")
+third <- 3 / 11
+above <- third + 2^-54  # one ulp of 3/11, which lies in [1/4, 1/2)
+assert_conditions(above > third, above - third == 2^-54,
+                  identical(class_decision(rbind(c(third, third, 2 / 11, third)), k4),
+                            factor("c0", levels = k4)),
+                  identical(class_decision(rbind(c(third, third, 2 / 11, above)), k4),
+                            factor("c3", levels = k4)))
 
 # Zero and one rows keep every column; a one-class batch keeps all K columns.
 empty <- venn_abers_one_hot(predict(binary, numeric(), type = "class"))
@@ -61,11 +74,14 @@ error(venn_abers_one_hot(c("cat", "dog")), "`x` must be a factor")
 error(venn_abers_one_hot(matrix(TRUE, 2, 2)), "`x` must be a factor")
 error(venn_abers_one_hot(list(factor("cat"))), "`x` must be a factor")
 error(venn_abers_one_hot(NULL), "`x` must be a factor")
-error(venn_abers_one_hot(data.frame(.pred_cat = .4, .pred_dog = .6)), "factor `.pred_class`")
-error(venn_abers_one_hot(data.frame(.pred_class = "cat")), "factor `.pred_class`")
+error(venn_abers_one_hot(data.frame(.pred_cat = .4, .pred_dog = .6)), "`x` must contain a factor `.pred_class` column.")
+error(venn_abers_one_hot(data.frame(.pred_class = "cat")), "`x` must contain a factor `.pred_class` column.")
 
-packages <- c("parsnip", "workflows", "rsample", "recipes", "tibble", "generics")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("one-hot matrices represent workflow and schema-decoded class decisions", {
+  skip_if_no_integration()
   # A null model gives exactly tied workflow probabilities on balanced data.
   spec <- parsnip::null_model(mode = "classification") |> parsnip::set_engine("parsnip")
   d <- data.frame(x = 1:12, truth = factor(rep(c("yes", "no"), 6), levels = c("yes", "no")))
@@ -110,7 +126,6 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
   assert_conditions(identical(colnames(coded), unname(schema$classes)),
                     identical(colnames(decoded), c("yes", "no")),
                     identical(unname(coded), unname(decoded)))
-}
 
   testthat::expect_true(TRUE)
 })

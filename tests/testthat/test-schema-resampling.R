@@ -1,14 +1,14 @@
-testthat::test_that("schema-resampling", {
 library(vennabers)
-if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes"),
-               requireNamespace, logical(1), quietly = TRUE))) {
+
+testthat::test_that("schema-resampling", {
+  skip_if_no_integration("tune", "yardstick")
   example <- new.env()
   sys.source(system.file("examples", "encoded-binary.R", package = "vennabers"), example)
   check <- example$check_encoded_evaluation
   original <- example$development
-  error <- function(expr, pattern = "") {
+  error <- function(expr, text) {
     result <- tryCatch(suppressWarnings(force(expr)), error = identity)
-    stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result)))
+    stopifnot(inherits(result, "error"), grepl(text, conditionMessage(result), fixed = TRUE))
   }
   for (method in c("inductive", "cross")) for (event in c("first", "second")) for (prediction_model in c("matched", "full")) {
     schema <- venn_abers_schema(original, ".pred_class", event_level = event)
@@ -72,11 +72,12 @@ if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes"),
     # All-fit failure and metric failures remain visible to ordinary collectors.
     global <- if (method == "cross") rsample::vfold_cv(data, v = 2) else rsample::initial_split(data)
     bad <- suppressWarnings(run(calibrated_workflow(base, outcome, schema = schema, method = method, prediction_model = prediction_model, splits = global)))
-    error(check(bad, outer, schema))
+    error(check(bad, outer, schema), "nrow(notes) == 0L")
     stopifnot(nrow(tune::collect_notes(bad)) == nrow(outer))
     fail_metric <- yardstick::new_prob_metric(function(data, ...) stop("metric failed"), direction = "minimize")
     bad <- suppressWarnings(run(model, yardstick::metric_set(yardstick::brier_class, fail_metric)))
-    error(check(bad, outer, schema))
+    # tune cannot collect a metric that failed, so the check stops before its audit of the notes.
+    testthat::expect_error(suppressWarnings(check(bad, outer, schema)), class = "vctrs_error_incompatible_type")
     stopifnot(nrow(tune::collect_notes(bad)) > 0L)
     # Partial failure cannot become a successful mean over surviving assessments.
     first <- rsample::analysis(outer$splits[[1]])[[1]]
@@ -85,7 +86,7 @@ if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes"),
       resolver(local)
     }
     bad <- suppressWarnings(run(calibrated_workflow(base, outcome, schema = schema, method = method, prediction_model = prediction_model, splits = partial)))
-    error(check(bad, outer, schema))
+    error(check(bad, outer, schema), "nrow(notes) == 0L")
     stopifnot(nrow(tune::collect_notes(bad)) > 0L, nrow(tune::collect_predictions(bad)) < nrow(checked$decoded$identity))
     # Missing or duplicated rows, candidate identity and metric removal are caught.
     for (change in c("missing", "duplicate", "config", "metric", "truth")) {
@@ -95,10 +96,9 @@ if (all(vapply(c("tune", "yardstick", "rsample", "workflows", "recipes"),
       if (change == "config") bad$.predictions[[1]]$.config <- "unexpected"
       if (change == "metric") bad$.metrics[[1]] <- bad$.metrics[[1]][-1, ]
       if (change == "truth") bad$.predictions[[1]][[outcome]][1] <- NA
-      error(check(bad, outer, schema))
+      error(check(bad, outer, schema), encoded_audit_rejection[[change]])
     }
   }
-}
 
   testthat::expect_true(TRUE)
 })

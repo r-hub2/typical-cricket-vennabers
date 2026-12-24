@@ -1,7 +1,7 @@
-testthat::test_that("print-costs", {
 library(vennabers)
-packages <- c("parsnip", "workflows", "rsample", "withr", "nnet")
-if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
+
+testthat::test_that("print-costs", {
+  skip_if_no_integration("nnet")
   # Public print output describes the complete fixed procedure, including discarded fits.
   expected <- data.frame(method = c("inductive", "inductive", "cross", "cross"),
     mode = c("matched", "full", "matched", "full"), fits = c(1, 2, 5, 6),
@@ -37,7 +37,6 @@ if (all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))) {
       "Calibration rows: 60 (new data; only the calibrator learned) ", "  Inductive1 -> Inductive1 ")),
       identical(shown, list(value = adopted, visible = FALSE)))
   }
-}
 
   testthat::expect_true(TRUE)
 })

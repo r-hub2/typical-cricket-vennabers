@@ -1,17 +1,25 @@
-testthat::test_that("schema-multiclass-regression", {
 library(vennabers)
-source(system.file("examples", "assertions.R", package = "vennabers"))
-source("helper-helpers.R")
-if (all(vapply(c("parsnip", "workflows", "rsample", "recipes", "withr"),
-               requireNamespace, logical(1), quietly = TRUE))) {
-  error <- function(expr, pattern = "") {
-    e <- tryCatch(force(expr), error = identity)
-    stopifnot(inherits(e, "error"), grepl(pattern, conditionMessage(e)))
-  }
+source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
+source("helper-helpers.R", local = TRUE)
+
+error <- function(expr, text) {
+  e <- tryCatch(force(expr), error = identity)
+  stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
+}
+
+# Fixed before comparison: s=1 outcome unit, multiplied when units change.
+close <- function(actual, expected, scale = NULL) {
+  assert_conditions(identical(dim(actual), dim(expected)), length(actual) == length(expected),
+            all(is.finite(actual)), all(is.finite(expected)),
+            all(abs(actual - expected) <= if (is.null(scale)) 1e-10 else 1e-10 * scale + 1e-10 * abs(expected)))
+}
+
+encoded_reference_engine <- function() {
   # Public reference engine records the actual training data and distinguishes folds.
-  fits <- 0L
+  counts <- new.env()
+  counts$fits <- 0L
   encoded_fit <- function(x, y) {
-    fits <<- fits + 1L
+    counts$fits <- counts$fits + 1L
     list(x = x, y = y, levels = levels(y))
   }
   encoded_prob <- function(object, new_data) {
@@ -22,39 +30,61 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "recipes", "withr"),
     as.data.frame(p)[rev(seq_len(k))]
   }
   encoded_numeric <- function(object, new_data) mean(object$y) + sd(object$y) * new_data[[1]]
-  parsnip::set_new_model("encoded_reference")
-  for (mode in c("classification", "regression")) {
-    register_reference_engine("encoded_reference", mode, "encoded_fit",
-      if (mode == "regression") "encoded_numeric" else "encoded_prob",
-      if (mode == "regression") "numeric" else "prob", new_model = FALSE)
-  }
+  register_reference_engine("encoded_reference", "classification", encoded_fit, encoded_prob, "prob")
+  register_reference_engine("encoded_reference", "regression", encoded_fit, encoded_numeric, "numeric")
   make_base <- function(data, outcome, mode) workflows::workflow() |>
     workflows::add_formula(reformulate(setdiff(names(data), outcome), outcome)) |>
     workflows::add_model(parsnip::new_model_spec("encoded_reference", args = list(), eng_args = NULL,
                                                 mode = mode, method = NULL, engine = "reference"))
-  # Fixed before comparison: s=1 outcome unit, multiplied when units change.
-  close <- function(actual, expected, scale = NULL) {
-    assert_conditions(identical(dim(actual), dim(expected)), length(actual) == length(expected),
-              all(is.finite(actual)), all(is.finite(expected)),
-              all(abs(actual - expected) <= if (is.null(scale)) 1e-10 else 1e-10 * scale + 1e-10 * abs(expected)))
-  }
-  class_names <- c("class", ".pred_yes", "a b", "a-b", "a.b", "1yes", "ümlaut", "vaL0001")
+  as.list(environment())
+}
+
+encoded_class_names <- c("class", ".pred_yes", "a b", "a-b", "a.b", "1yes", "ümlaut", "vaL0001")
+
+encoded_outcomes <- c(".pred", ".pred_class", ".row", ".config", "id", "id2", ".pred_vaL0001", "a b")
+
+encoded_class_case <- function(k, classification, make_base) {
+  original <- as.data.frame(matrix(abs(sin(seq_len(120 * k))) + .01, 120, k))
+  original$row <- 1:120
+  classes <- encoded_class_names[seq_len(k) + if (classification == "ovr") 4L else 0L]
+  original$y <- factor(rep(classes, length.out = 120), levels = classes)
+  names(original)[c(1, k + 1L, k + 2L)] <- c("vaV0001", "row identity", ".pred_class")
+  schema <- venn_abers_schema(original, ".pred_class", classification = classification)
+  data <- venn_abers_encode(original, schema)
+  outcome <- schema$encoded_outcome
+  base <- make_base(data, outcome, "classification")
+  as.list(environment())
+}
+
+encoded_regression_case <- function(i, scale, make_base) {
+  original <- data.frame(x = sin(1:60), row = 1:60, y = 3 + sin(1:60) + cos(1:60))
+  names(original) <- c("vaV0001", "row identity", encoded_outcomes[i])
+  raw <- original; raw[[3]] <- scale * raw[[3]]
+  schema <- venn_abers_schema(raw, encoded_outcomes[i])
+  data <- venn_abers_encode(raw, schema)
+  outcome <- schema$encoded_outcome
+  base <- make_base(data, outcome, "regression")
+  as.list(environment())
+}
+
+# Unequal calibration folds expose accidental size weighting/model swaps.
+unequal_plan <- function(data, method, held) {
+  plans <- lapply(held, function(h) rsample::make_splits(
+    list(analysis = setdiff(1:60, h), assessment = h), data))
+  if (method == "cross") rsample::manual_rset(plans, c("a", "b", "c")) else plans[[2]]
+}
+
+testthat::test_that("encoded multiclass workflows match the manual cores", {
+  skip_if_no_integration()
+  list2env(encoded_reference_engine(), environment())
   for (k in 2:4) for (classification in c("ovo", "ovr")) for (method in c("inductive", "cross")) {
-    original <- as.data.frame(matrix(abs(sin(seq_len(120 * k))) + .01, 120, k))
-    original$row <- 1:120
-    classes <- class_names[seq_len(k) + if (classification == "ovr") 4L else 0L]
-    original$y <- factor(rep(classes, length.out = 120), levels = classes)
-    names(original)[c(1, k + 1L, k + 2L)] <- c("vaV0001", "row identity", ".pred_class")
-    schema <- venn_abers_schema(original, ".pred_class", classification = classification)
-    data <- venn_abers_encode(original, schema)
-    outcome <- schema$encoded_outcome
-    base <- make_base(data, outcome, "classification")
+    list2env(encoded_class_case(k, classification, make_base), environment())
     for (precision in list(NULL, 0, 2, -1)) {
-      before <- fits
+      before <- counts$fits
       fit <- generics::fit(calibrated_workflow(base, outcome, schema = schema, method = method,
                                                seed = 42, precision = precision), data)
       state <- workflows::extract_fit_engine(fit)
-      assert_conditions(fits == before + length(state$folds), identical(names(state$models), names(state$folds)),
+      assert_conditions(counts$fits == before + length(state$folds), identical(names(state$models), names(state$folds)),
                 identical(state$class_levels, unname(schema$classes)), is.null(state$event_class),
                 !state$parameters$explicit[["classification"]], !state$parameters$explicit[["event_level"]])
       new <- data[c(1, 19, 87), setdiff(names(data), outcome)]
@@ -108,56 +138,72 @@ if (all(vapply(c("parsnip", "workflows", "rsample", "recipes", "withr"),
                                                    splits = plan, precision = precision), data)
       stopifnot(identical(venn_abers_details(explicit, new), venn_abers_details(fit, new)))
     }
-    # Early schema/universe failures must precede any model fit.
-    before <- fits
-    error(calibrated_workflow(base, outcome, schema = schema, event_level = "first"))
-    error(calibrated_workflow(base, outcome, schema = schema, classification = "binary"))
-    bad <- data; bad[[outcome]] <- factor(bad[[outcome]], levels = rev(state$class_levels))
+  }
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("multiclass schema conflicts fail before any model fit", {
+  skip_if_no_integration()
+  list2env(encoded_reference_engine(), environment())
+  for (k in 2:4) for (classification in c("ovo", "ovr")) for (method in c("inductive", "cross")) {
+    list2env(encoded_class_case(k, classification, make_base), environment())
     model <- calibrated_workflow(base, outcome, schema = schema, method = method, seed = 42)
-    error(generics::fit(model, bad), "schema")
+    fit <- generics::fit(model, data)
+    state <- workflows::extract_fit_engine(fit)
+    new <- data[c(1, 19, 87), setdiff(names(data), outcome)]
+    # Early schema/universe failures must precede any model fit.
+    before <- counts$fits
+    error(calibrated_workflow(base, outcome, schema = schema, event_level = "first"),
+      "Outcome, classification and event_level must agree with `schema`.")
+    error(calibrated_workflow(base, outcome, schema = schema, classification = "binary"),
+      "Outcome, classification and event_level must agree with `schema`.")
+    bad <- data; bad[[outcome]] <- factor(bad[[outcome]], levels = rev(state$class_levels))
+    error(generics::fit(model, bad), "Encoded outcome must be a factor with class order and ordered status matching the schema")
     bad <- data; bad[[outcome]][1] <- NA
-    error(generics::fit(model, bad), "nonmissing")
+    error(generics::fit(model, bad), paste0("Outcome '", outcome, "' must be nonmissing"))
     bad <- data[data[[outcome]] != state$class_levels[k], ]
-    error(generics::fit(model, bad), "all classes")
+    error(generics::fit(model, bad), paste0("Outcome '", outcome, "' must contain all classes in the development data."))
     foreign <- venn_abers_schema(original, schema$outcome, classification = if (classification == "ovo") "ovr" else "ovo")
     bad <- data; attr(bad, "vennabers_schema") <- foreign
-    error(generics::fit(model, bad), "different schema")
-    error(predict(fit, bad, type = "prob"), "different schema")
-    error(venn_abers_decode(venn_abers_details(fit, new), foreign), "different schema")
-    stopifnot(fits == before)
-    if (k == 2L) {
-      tied <- data; tied[1:2] <- .5
-      fit <- generics::fit(model, tied)
-      for (loss in c("log", "brier")) {
-        stopifnot(all(predict(fit, tied, type = "prob", loss = loss) == .5),
-                  all(venn_abers_decode(predict(fit, tied, type = "class", loss = loss), schema)$class == classes[1]))
-      }
+    error(generics::fit(model, bad), "Object is bound to a different schema.")
+    error(predict(fit, bad, type = "prob"), "Object is bound to a different schema.")
+    error(venn_abers_decode(venn_abers_details(fit, new), foreign), "Object is bound to a different schema.")
+    stopifnot(counts$fits == before)
+  }
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("encoded two-class ties choose the first class", {
+  skip_if_no_integration()
+  list2env(encoded_reference_engine(), environment())
+  for (classification in c("ovo", "ovr")) for (method in c("inductive", "cross")) {
+    list2env(encoded_class_case(2L, classification, make_base), environment())
+    model <- calibrated_workflow(base, outcome, schema = schema, method = method, seed = 42)
+    tied <- data; tied[1:2] <- .5
+    fit <- generics::fit(model, tied)
+    for (loss in c("log", "brier")) {
+      stopifnot(all(predict(fit, tied, type = "prob", loss = loss) == .5),
+                all(venn_abers_decode(predict(fit, tied, type = "class", loss = loss), schema)$class == classes[1]))
     }
   }
-}
-if (exists("encoded_fit")) {
-  outcomes <- c(".pred", ".pred_class", ".row", ".config", "id", "id2", ".pred_vaL0001", "a b")
-  for (i in seq_along(outcomes)) for (method in c("inductive", "cross")) {
-    original <- data.frame(x = sin(1:60), row = 1:60, y = 3 + sin(1:60) + cos(1:60))
-    names(original) <- c("vaV0001", "row identity", outcomes[i])
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("encoded regression workflows match the manual cores at every scale", {
+  skip_if_no_integration()
+  list2env(encoded_reference_engine(), environment())
+  for (i in seq_along(encoded_outcomes)) for (method in c("inductive", "cross")) {
     for (scale in if (i == 1L) c(1e-9, 1, 1e9) else 1) {
-      raw <- original; raw[[3]] <- scale * raw[[3]]
-      schema <- venn_abers_schema(raw, outcomes[i])
-      data <- venn_abers_encode(raw, schema)
-      outcome <- schema$encoded_outcome
-      base <- make_base(data, outcome, "regression")
-      # Unequal calibration folds expose accidental size weighting/model swaps.
+      list2env(encoded_regression_case(i, scale, make_base), environment())
       held <- list(1:7, 8:23, 24:60)
-      plans <- lapply(held, function(h) rsample::make_splits(
-        list(analysis = setdiff(1:60, h), assessment = h), data))
-      plan <- if (method == "cross") rsample::manual_rset(plans, c("a", "b", "c")) else plans[[2]]
+      plan <- unequal_plan(data, method, held)
       for (option in list(list(m = 2), list(epsilon = .5))) {
-        before <- fits
+        before <- counts$fits
         model <- do.call(calibrated_workflow, c(list(workflow = base, outcome = outcome,
           schema = schema, method = method, splits = plan), option))
         fit <- generics::fit(model, data)
         state <- workflows::extract_fit_engine(fit)
-        stopifnot(fits == before + length(state$folds), identical(state$schema, schema),
+        stopifnot(counts$fits == before + length(state$folds), identical(state$schema, schema),
                   is.null(state$class_levels), is.null(state$event_class))
         ps <- ys <- fs <- new_p <- list()
         new <- data[c(1, 19, 57), 1:2]
@@ -202,21 +248,45 @@ if (exists("encoded_fit")) {
           if (method == "cross") stopifnot(nrow(d$aggregate) == n)
         }
       }
-      before <- fits
+    }
+  }
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("regression schema conflicts fail before any model fit", {
+  skip_if_no_integration()
+  list2env(encoded_reference_engine(), environment())
+  for (i in seq_along(encoded_outcomes)) for (method in c("inductive", "cross")) {
+    for (scale in if (i == 1L) c(1e-9, 1, 1e9) else 1) {
+      list2env(encoded_regression_case(i, scale, make_base), environment())
+      model <- calibrated_workflow(base, outcome, schema = schema, method = method,
+        splits = unequal_plan(data, method, list(1:7, 8:23, 24:60)), epsilon = .5)
+      before <- counts$fits
       for (option in list(list(classification = "binary"), list(event_level = "first"), list(loss = "log"),
                           list(precision = NULL))) error(do.call(calibrated_workflow,
-        c(list(workflow = base, outcome = outcome, schema = schema), option)))
+        c(list(workflow = base, outcome = outcome, schema = schema), option)),
+        if (names(option) %in% c("classification", "event_level"))
+          "Outcome, classification and event_level must agree with `schema`." else
+          "Regression does not accept explicit classification, event_level, precision or loss options.")
       bad <- data; bad[[outcome]][1] <- Inf
-      error(generics::fit(model, bad), "finite")
+      error(generics::fit(model, bad), "must be a numeric vector of finite values.")
       bad <- data; bad[[outcome]] <- factor(bad[[outcome]])
-      error(generics::fit(model, bad), "numeric")
+      error(generics::fit(model, bad), "must be a numeric vector of finite values.")
       bad <- data; attr(bad, "vennabers_schema") <- NULL; bad[[1]][1] <- 999
-      error(generics::fit(model, bad), "data")
-      stopifnot(fits == before)
+      error(generics::fit(model, bad), "Split data binding does not match the local selected raw data")
+      stopifnot(counts$fits == before)
     }
-    # Automatic and prepared local plans agree, also for numeric 0/1 truth.
-    raw <- original; raw[[3]] <- rep(c(0L, 1L), 30)
-    schema <- venn_abers_schema(raw, outcomes[i]); data <- venn_abers_encode(raw, schema)
+  }
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("automatic and prepared local plans agree for numeric 0/1 truth", {
+  skip_if_no_integration()
+  list2env(encoded_reference_engine(), environment())
+  for (i in seq_along(encoded_outcomes)) for (method in c("inductive", "cross")) {
+    raw <- encoded_regression_case(i, 1, make_base)$original
+    raw[[3]] <- rep(c(0L, 1L), 30)
+    schema <- venn_abers_schema(raw, encoded_outcomes[i]); data <- venn_abers_encode(raw, schema)
     base <- make_base(data, schema$encoded_outcome, "regression")
     fit <- generics::fit(calibrated_workflow(base, schema$encoded_outcome, schema = schema,
                                             method = method, seed = 42), data)
@@ -227,8 +297,12 @@ if (exists("encoded_fit")) {
       method = method, splits = local_calibration_splits(list(plan), names(data))), data)
     stopifnot(identical(venn_abers_details(fit, data), venn_abers_details(explicit, data)))
   }
-}
-if (exists("encoded_fit")) {
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("empty calibration classes and pairs are rejected before fitting", {
+  skip_if_no_integration()
+  list2env(encoded_reference_engine(), environment())
   for (classification in c("ovo", "ovr")) {
     raw <- data.frame(p = rep(.2, 60), q = rep(.3, 60), r = rep(.5, 60),
                       y = factor(rep(c("class", ".pred_yes", "vaL0001"), 20)))
@@ -240,31 +314,36 @@ if (exists("encoded_fit")) {
     # A late singleton is permitted for OvR; OvO rejects its empty pair before fitting.
     plan <- make_plan(list(2:30, 31:60, 1L))
     model <- calibrated_workflow(base, outcome, schema = schema, method = "cross", splits = plan)
-    before <- fits
+    before <- counts$fits
     if (classification == "ovo") {
       error(generics::fit(model, data), "Empty calibration for pair")
-      stopifnot(fits == before)
+      stopifnot(counts$fits == before)
     } else {
       fit <- generics::fit(model, data)
       stopifnot(identical(workflows::extract_fit_engine(fit)$class_levels, unname(schema$classes)),
-                fits == before + 3L)
+                counts$fits == before + 3L)
     }
     absent <- which(data[[outcome]] != schema$classes[3])
     plan <- rsample::make_splits(list(analysis = setdiff(1:60, absent), assessment = absent), data)
-    before <- fits
-    error(generics::fit(calibrated_workflow(base, outcome, schema = schema, splits = plan), data), "missing")
-    stopifnot(fits == before)
+    before <- counts$fits
+    error(generics::fit(calibrated_workflow(base, outcome, schema = schema, splits = plan), data),
+      "Every class in `truth` must be observed in the calibration set")
+    stopifnot(counts$fits == before)
   }
+  testthat::expect_true(TRUE)
+})
+
+testthat::test_that("an invalid regression calibration size fails before any model fit", {
+  skip_if_no_integration()
+  list2env(encoded_reference_engine(), environment())
   raw <- data.frame(x = sin(1:60), y = 1:60)
   schema <- venn_abers_schema(raw, "y"); data <- venn_abers_encode(raw, schema)
   base <- make_base(data, schema$encoded_outcome, "regression")
   plans <- lapply(list(1:58, 59:60), function(h) rsample::make_splits(
     list(analysis = setdiff(1:60, h), assessment = h), data))
-  before <- fits
+  before <- counts$fits
   error(generics::fit(calibrated_workflow(base, schema$encoded_outcome, schema = schema, method = "cross",
     splits = rsample::manual_rset(plans, c("valid", "invalid"))), data), "invalid calibration size 2")
-  stopifnot(fits == before)
-}
-
+  stopifnot(counts$fits == before)
   testthat::expect_true(TRUE)
 })

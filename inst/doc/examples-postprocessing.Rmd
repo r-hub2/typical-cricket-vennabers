@@ -78,7 +78,7 @@ than the introductory guides.
 
 ## Regression isotonic holdouts {#isotonic-regression-holdout}
 
-`isotonic-regression-holdout.R`: Learn reference numeric isotonic postprocessing on separate P data before IVAR/CVAR.
+`isotonic-regression-holdout.R`: Learn numeric isotonic postprocessing on separate P data before IVAR/CVAR.
 
 ```{r isotonic-regression-holdout, eval=FALSE, purl=FALSE, code=readLines(system.file("examples", "isotonic-regression-holdout.R", package = "vennabers"))}
 ```

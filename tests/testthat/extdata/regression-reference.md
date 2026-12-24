@@ -6,17 +6,25 @@ commit `0e7b4bc575ce230134576ba1c76688d46bf99ac7`, source module SHA-256
 The [agreed regression contract](https://github.com/RMKruse/vennabers/issues/5#issuecomment-5561777290)
 defines the R interface and numerical exceptions.
 
-`tools/generate-regression-fixtures.py` verifies the source checkout commit,
-version and module hash. Run it with that checkout's `src` on `PYTHONPATH` and
-NumPy, SciPy, pandas and scikit-learn installed. The environment JSON records
-actual versions, seed, options, coverage and SHA-256 hashes of every CSV.
-Normal installed-package tests need neither Python nor a network connection.
+`tools/generate-regression-fixtures.py` in the source repository verifies the
+source checkout commit, version and module hash. Run it from the repository
+root with a checkout of the reference at that commit (tag `v1_5_4`) on
+`PYTHONPATH` and the dependency versions in `regression-environment.json`:
 
-Generator version: `cbd2729:tools/generate-regression-fixtures.py` in this
-repository's Git history. Its IVAR fixtures are unchanged from
-`1cc4f79:inst/extdata`; the CSV hashes in `regression-environment.json`
-identify the exact stored inputs and outputs. The generator is currently
-git-ignored; restoring reproducible release tooling belongs to ticket 19.
+```sh
+git clone https://github.com/ip200/venn-abers <checkout>
+git -C <checkout> checkout 0e7b4bc575ce230134576ba1c76688d46bf99ac7
+PYTHONPATH=<checkout>/src \
+  uv run --no-project --python 3.14.6 --with numpy==2.5.3 \
+    --with scipy==1.18.1 --with pandas==3.0.5 --with scikit-learn==1.9.0 \
+    python tools/generate-regression-fixtures.py <out>
+```
+
+The environment JSON records actual versions, seed, options, coverage, the
+generator and SHA-256 hashes of every CSV. In the recorded environment the
+generator reproduces every stored file byte for byte. `tools/RELEASE.md` ("Parity fixture generators (1.x)") describes the full
+rerun and the review of a new reference release.
+Normal installed-package tests need neither Python nor a network connection.
 
 The 116 cases comprise five deterministic and 24 seeded random cases, each in
 four target transformations: ordinary (`s=1`), small (`s=1e-12`), large
@@ -59,10 +67,40 @@ Every row, including the latter, is compared against the valid component
 endpoints and their Formula 6 merger. These counts are asserted in tests.
 This is component parity with explicit defect repairs, not blanket wrapper parity.
 
-When both merger weights vanish, upstream divides by zero. R uses the stable
-midpoint under the agreed contract. Constant truth, nonconstant zero weights,
-very small positive weights, coincident bounds, extreme finite values, epsilon
-rounding/domain errors and fresh-process RDS restoration have separate public
-contract tests. Reference NaNs are never treated as desired predictions.
-Independent hand calculations also check maximum moderation (`m=2` on five
-tied scores: lower 1, upper 4, point 3) and numeric 0/1 regression outcomes.
+When both merger weights `L-a` and `b-U` vanish, upstream Formula 6
+(`venn_abers.py`, `VennAbersCV.predict_interval`) computes 0/0 without a guard.
+NumPy then returns NaN rather than raising. The reference's endpoints carry
+roundoff, though, so its weights are often a few ulps instead of exactly zero.
+The merger is then finite but arbitrary: the endpoint whose weight survived,
+or a roundoff-weighted mix when both did. The stored fixture shows all three.
+In the 24 rows where R's weights vanish exactly (constant truth and the
+`zero_weights_*` cases), the direct Python point is NaN in 14 rows, where the
+reference's own endpoints are exact. In 6 rows it is the one endpoint that
+roundoff moved, for example `7.0000000000000036e+120` in `constant_large`. In 4
+`constant_small` rows it is a mix. None of these is a usable value. R detects
+the exact case (`scale > 0` in `.regression_point`) and returns the midpoint of
+the bounds under the agreed contract; `test-regression-parity.R` pins these
+counts and the midpoint.
+Constant truth, nonconstant zero weights, very small positive weights,
+coincident bounds, extreme finite values, epsilon rounding/domain errors and
+fresh-process RDS restoration have separate public contract tests. Reference
+NaNs are never treated as desired predictions. Independent hand calculations
+also check maximum moderation (`m=2` on five tied scores: lower 1, upper 4,
+point 3) and numeric 0/1 regression outcomes.
+
+## Fixture maintenance: near-zero single weights
+
+Before regenerating or extending these fixtures, check rows where one merger
+weight is exactly zero and the other is tiny compared with the unit scale. In
+such rows the reference's Formula 6 point follows the roundoff in its
+endpoints, not the exact value. Randomized differential testing
+([#146](https://github.com/RMKruse/vennabers/issues/146)) found 448 IVAR and
+334 CVAR rows that differ from the reference because both weights vanish
+exactly. It also found one near miss: one weight exactly zero, weight ratio
+2.8e-5, `k=3`, R exact by rational arithmetic, with the reference's roundoff
+at 0.62 of the comparison tolerance. A fixture of that shape could therefore
+fail although R is right. Check a failing row of this shape with exact rational
+arithmetic before treating it as an R defect; the tolerance is not widened for
+reference roundoff. Rows with both weights exactly zero are a separate case:
+there the reference returns NaN, an endpoint or a roundoff mix, and R the
+midpoint (see above).

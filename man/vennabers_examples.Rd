@@ -5,7 +5,7 @@
 Annotated example collections cover manual calibration with its fit
 diagnoses and assessment graphics, training and frozen
 workflows, learned postprocessing, and Grid/Bayes selection. Each collection
-has a contents list with a separate entry for every example script.
+has a contents list with a separate entry for each of its scripts.
 }
 \details{
 Open the collections with \code{vignette()} or list all guides and examples
@@ -20,6 +20,10 @@ documentation builds. Use \code{file.show()} to read an installed script and
 tuning scripts use optional packages named in their code and DESCRIPTION;
 install them explicitly before running those examples. Resampling, tuning
 and composition matrices can take longer than the introductory guides.
+
+The sections below list every installed script except two helpers that only
+define checks for the others: \file{assertions.R} and
+\file{check-encoded-evaluation.R}.
 }
 \section{manual calibration}{
 \code{vignette("examples-manual", package = "vennabers")}.
@@ -41,6 +45,7 @@ Scripts: \file{calibrated-workflow.R},
 \file{encoded-binary.R},
 \file{encoded-multiclass-regression.R},
 \file{reference-splits.R},
+\file{calibrated-resampling.R},
 \file{inductive-sizes.R},
 \file{model-adapter.R},
 \file{engine-options.R},
