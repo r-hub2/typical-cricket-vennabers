@@ -111,7 +111,7 @@ class pair, use \code{\link{calibrated_workflow}} with
 \code{model_training = "pairwise"}.
 
 Class matrices must have finite entries in \code{[0, 1]} and row sums within
-\code{1e-8} of one; accepted rows are normalized. In OvO, pair normalization
+\code{1e-6} of one; accepted rows are normalized. In OvO, pair normalization
 precedes calibration rounding, with zero pair sums replaced by an event
 probability of 0.5 (also subject to fit rounding). The later class in factor
 order is the event; in OvR, the selected class is the event against the rest.

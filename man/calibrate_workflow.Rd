@@ -114,7 +114,7 @@ duplicate or unknown class columns, infinite/out-of-range probabilities,
 invalid row sums and changed row counts cause errors; invalid values name their
 rows. Missing predictions follow \sQuote{Missing and unusable inputs} in
 \code{\link{calibrated_workflow}}. Multiclass matrices
-are normalized only within the existing 1e-8 row-sum tolerance, by the manual
+are normalized only within the 1e-6 row-sum tolerance, by the manual
 core. OvO zero pair sums, coupling, OvR normalization and calibration-only
 rounding use those same cores. Regression rejects infinite final numeric values. Failures retain original
 class/input names and prediction-stage context. No learned state is renamed,

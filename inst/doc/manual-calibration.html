@@ -528,7 +528,7 @@ perfect-calibration guarantee; see
 <h2>Multiclass: one-vs-one and one-vs-rest</h2>
 <p>Multiclass truth must be a factor. Probabilities must be a numeric
 matrix with columns named exactly after its levels, finite entries in
-<code>[0, 1]</code>, and rows summing to one within <code>1e-8</code>.
+<code>[0, 1]</code>, and rows summing to one within <code>1e-6</code>.
 Factor levels fix output order. Even a two-level factor selects this
 matrix interface; binary vector calibration instead uses logical or
 numeric 0/1 truth.</p>

@@ -58,7 +58,7 @@
 
 .invalid_probability_rows <- function(p) {
   p <- as.matrix(p)
-  !.missing_rows(p) & (rowSums(!is.finite(p) | p < 0 | p > 1) > 0 | !(abs(rowSums(p) - 1) <= 1e-8))
+  !.missing_rows(p) & (rowSums(!is.finite(p) | p < 0 | p > 1) > 0 | !.is_unit_total(.row_totals(p)))
 }
 
 .base_numeric <- function(model, data, id) {

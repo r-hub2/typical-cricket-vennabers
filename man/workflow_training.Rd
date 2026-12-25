@@ -83,7 +83,7 @@ fitted <- calibrated_workflow(base, outcome = "truth", seed = 42) |>
 With \code{model_training = "shared"}, multiclass uses one trained base workflow per split complement. Its probability columns must
 be exactly \code{.pred_} plus each original class name, unique and complete;
 column order is matched by name. Values must be finite in [0,1], with row sums
-within 1e-8 of one; rows without a base prediction may be \code{NA} (see
+within 1e-6 of one; rows without a base prediction may be \code{NA} (see
 \sQuote{Missing and unusable inputs} in \code{\link{calibrated_workflow}}). The existing matrix core normalizes within this tolerance.
 OvO normalizes each pair and uses a neutral 0.5 score for zero-sum pairs before
 optional native fit rounding (so 0.5 becomes 0 at precision 0). OvR uses all

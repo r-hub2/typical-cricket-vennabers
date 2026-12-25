@@ -10,8 +10,8 @@
   }
   probability <- probability[, classes, drop = FALSE]
   totals <- .row_totals(probability)
-  if (any(abs(totals - 1) > 1e-8)) {
-    stop("`", argument, "` row sums must be within 1e-8 of one.", call. = FALSE)
+  if (!all(.is_unit_total(totals))) {
+    stop("`", argument, "` row sums must be within 1e-6 of one.", call. = FALSE)
   }
   probability / totals
 }
@@ -56,6 +56,11 @@
   for (j in seq_len(ncol(x))[-1L]) total <- total + x[, j]
   total
 }
+
+# The one row-sum rule for class probabilities, here, in workflows and in
+# tuning. Engines that compute in single precision, such as xgboost, miss one
+# by about 1e-7. A nonfinite total gives FALSE or NA, never TRUE.
+.is_unit_total <- function(total) abs(total - 1) <= 1e-6
 
 .pair_probability <- function(probability, pair) {
   total <- probability[, pair[1L]] + probability[, pair[2L]]

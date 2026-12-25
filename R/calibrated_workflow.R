@@ -254,6 +254,15 @@ predict.vennabers_workflow <- function(object, new_data, ...) {
   if (is.null(spec$engine)) stop("Configure the base workflow model engine before calibration.", call. = FALSE)
   pre <- workflows::extract_preprocessor(workflow)
   if (inherits(pre, "recipe")) {
+    # ADR 0005 again: recipes gives a weight column this role by itself. Steps
+    # would learn weighted while the engine does not, and predict() would need it.
+    weight_columns <- pre$var_info$variable[pre$var_info$role %in% "case_weights"]
+    if (length(weight_columns)) {
+      stop("The base recipe must not carry case weights, but column ", sQuote(weight_columns[1L]),
+           " has the role \"case_weights\". To remove it from the recipe, build the recipe ",
+           "from data without this column. To calibrate a model fitted with case weights, ",
+           "adopt it with `calibrate_workflow()`.", call. = FALSE)
+    }
     if (recipes::fully_trained(pre) || any(vapply(pre$steps, function(x) isTRUE(recipes::is_trained(x)), logical(1)))) {
       stop("The base workflow recipe is already prepped/trained.", call. = FALSE)
     }

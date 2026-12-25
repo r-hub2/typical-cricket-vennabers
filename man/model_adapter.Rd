@@ -21,7 +21,7 @@ returned by \code{fit}. \code{new_data} is a base data frame with the same
 preprocessing applied. For classification, return a numeric matrix with one
 column per level of \code{y}, named by the original class names. Binary
 classification also needs both columns. Rows must keep the input order. Values
-must be finite, in [0, 1] and sum to one within 1e-8 in every row. For
+must be finite, in [0, 1] and sum to one within 1e-6 in every row. For
 regression, return a plain numeric vector with one finite value per row.
 Return \code{NA} for a row that the model cannot predict.}
 }

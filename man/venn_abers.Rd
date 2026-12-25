@@ -15,7 +15,8 @@ venn_abers(truth, probability, precision = NULL, method = "ovo")
   For factor truth, a numeric matrix with one row per truth and complete,
   unique, non-empty column names matching the factor levels. Columns are
   reordered by name. Entries must be finite and in \code{[0, 1]}; row sums
-  must be within \code{1e-8} of one and are normalized within that tolerance.
+  must be within \code{1e-6} of one, which admits single-precision
+  probabilities, and are normalized within that tolerance.
   No clipping, name repair, or dropped rows.}
   \item{precision}{\code{NULL} (default) disables rounding. Otherwise, one
   finite numeric whole number, including zero or negative values, passed to

@@ -148,7 +148,7 @@ testthat::test_that("multiclass Tailor rejects incompatible methods, plans and f
         if (fault == "duplicate") names(p)[2L] <- names(p)[1L]
         if (fault == "nonfinite") p[1L, 1L] <- Inf
         if (fault == "range") p[1L, 1L] <- -.1
-        if (fault == "sum") p <- p * (1 + 2e-8)
+        if (fault == "sum") p <- p * (1 + 2e-6)
         if (fault == "tolerance") p <- p * (1 + 5e-9)
         if (fault == "reverse") p <- p[rev(seq_along(p))]
       }

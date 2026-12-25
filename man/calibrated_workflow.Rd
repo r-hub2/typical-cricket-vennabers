@@ -30,8 +30,14 @@ recipe, formula, or variable selection. Prepped or partly trained recipes,
 unresolved tune placeholders without \code{tuning}, and postprocessors without an
 explicit matching \code{postprocessing} request are rejected. Case weights from
 \code{workflows::add_case_weights()} are an error: the base workflow must not
-carry case weights. To calibrate a model trained with case weights, fit it
-yourself and adopt it with \code{\link{calibrate_workflow}}.}
+carry case weights. A base recipe with a column in the role
+\code{"case_weights"} is an error too. recipes assigns that role by itself when
+the data given to \code{recipes::recipe()} have a
+\code{hardhat::importance_weights()} or \code{hardhat::frequency_weights()}
+column that the recipe uses; build the recipe from data without this column,
+and leave it out of the fit data or of \code{predictors}, since \code{predict()}
+needs every selected column. To calibrate a model trained with case weights, fit it yourself and adopt it with
+\code{\link{calibrate_workflow}}.}
 \item{outcome}{One original outcome column name, or \code{schema$encoded_outcome}
 when a schema is supplied. Fit requires a nonmissing factor
 with exactly two levels for binary or at least two for OvO/OvR. All stored levels
@@ -222,7 +228,9 @@ predictors lands. The remaining rows must still meet the calibration rules, and
 regression resolves \code{m} and \code{epsilon} on them. \code{folds} in the
 fitted engine keeps the planned rows, \code{calibration} the rows used.}
 \item{Other invalid values}{Infinite predictions, probabilities outside [0, 1]
-and class rows that do not sum to one are errors that name the affected rows.}
+and class rows whose sum is more than 1e-6 away from one are errors that name
+the affected rows. The tolerance admits engines that compute in single
+precision, such as xgboost.}
 }
 \code{NaN} counts as missing. To keep rows with missing predictors, impute them
 in the base workflow's recipe. The same rules hold for

@@ -78,7 +78,7 @@ claiming a public Python manual Cross-multiclass whole-procedure API.
   only during reference generation; every stored result must be finite.
 
 Installed-package tests require maximum absolute error `1e-10`, with no
-relative allowance, for endpoints, points, and final matrices. The `1e-8`
+relative allowance, for endpoints, points, and final matrices. The `1e-6`
 input row-sum tolerance is a separate validation rule: accepted matrices
 are normalized before calibration. Shapes, finite values, names, class/fold/
 row identities, ties, empty/singleton subproblems, and zero/one-row outputs

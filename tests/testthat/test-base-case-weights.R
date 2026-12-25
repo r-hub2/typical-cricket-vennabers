@@ -2,6 +2,9 @@
 # the weights silently reached the source model and the weight column became
 # an outer predictor, so predict() failed without it. Frozen adoption keeps the
 # weights of the user's own earlier fit; its calibrator learns unweighted.
+# A base recipe built from data with a weight column carries it in the role
+# "case_weights" even without add_case_weights(). That is an error too: some
+# steps would learn weighted while the engine does not.
 
 weights_data <- function(weights = hardhat::importance_weights, n = 80L) {
   truth <- factor(rep(c("yes", "no", "no", "yes"), length.out = n), levels = c("yes", "no"))
@@ -9,19 +12,26 @@ weights_data <- function(weights = hardhat::importance_weights, n = 80L) {
              w = weights(rep(1:4, length.out = n)), truth = truth)
 }
 
+# With the default formula, a weight column in data gets its role from recipes.
+recipe_base <- function(data, formula = truth ~ .) {
+  workflows::workflow() |>
+    workflows::add_recipe(recipes::recipe(formula, data) |> recipes::step_normalize(x, z)) |>
+    workflows::add_model(parsnip::logistic_reg(engine = "glm"))
+}
+
 weighted_base <- function(preprocessor = "formula", data = weights_data()) {
-  base <- workflows::workflow()
   base <- if (preprocessor == "formula") {
-    workflows::add_formula(base, truth ~ x + z)
+    workflows::workflow() |>
+      workflows::add_formula(truth ~ x + z) |>
+      workflows::add_model(parsnip::logistic_reg(engine = "glm"))
   } else {
-    workflows::add_recipe(base, recipes::recipe(truth ~ ., data) |> recipes::step_normalize(x, z))
+    recipe_base(data)
   }
-  base |>
-    workflows::add_model(parsnip::logistic_reg(engine = "glm")) |>
-    workflows::add_case_weights(w)
+  workflows::add_case_weights(base, w)
 }
 
 case_weights_error <- "base workflow must not carry case weights"
+recipe_weights_error <- "base recipe must not carry case weights"
 
 testthat::test_that("calibrated_workflow() rejects a base workflow with case weights at construction", {
   skip_if_no_integration()
@@ -35,6 +45,41 @@ testthat::test_that("calibrated_workflow() rejects a base workflow with case wei
       }
     }
   }
+})
+
+testthat::test_that("calibrated_workflow() rejects a base recipe with its own case-weight column", {
+  skip_if_no_integration()
+  for (weights in list(hardhat::importance_weights, hardhat::frequency_weights)) {
+    data <- weights_data(weights)
+    for (method in c("inductive", "cross")) {
+      message <- testthat::expect_error(
+        calibrated_workflow(recipe_base(data), "truth", method = method), recipe_weights_error,
+        fixed = TRUE, info = method) |> conditionMessage()
+      # The error names the column and the way out; recipes cannot change this role.
+      testthat::expect_match(message, sQuote("w"), fixed = TRUE)
+      testthat::expect_match(message, "To remove it from the recipe", fixed = TRUE)
+      testthat::expect_match(message, "from data without this column", fixed = TRUE)
+    }
+  }
+  # Removing the column in a step does not help: the raw recipe still requires it.
+  dropped <- workflows::update_recipe(recipe_base(data), recipes::recipe(truth ~ ., data) |> recipes::step_rm(w))
+  testthat::expect_error(calibrated_workflow(dropped, "truth"), recipe_weights_error, fixed = TRUE)
+})
+
+testthat::test_that("base recipes without a case-weight column behave as before", {
+  skip_if_no_integration()
+  data <- weights_data()
+  # The formula leaves the weight column out, although the data has it.
+  unweighted <- recipe_base(data, truth ~ x + z)
+  # With `predictors`, prediction needs no weight column either (documented way out).
+  fitted <- generics::fit(calibrated_workflow(unweighted, "truth", predictors = c("x", "z"), seed = 1), data)
+  testthat::expect_identical(dim(predict(fitted, data[c("x", "z")], type = "prob")), c(80L, 2L))
+  # A plain numeric column called w is an ordinary predictor.
+  data$w <- as.numeric(data$w)
+  fitted <- generics::fit(calibrated_workflow(recipe_base(data), "truth", seed = 1), data)
+  source <- workflows::extract_fit_engine(workflows::extract_fit_engine(fitted)$models[[1L]])
+  testthat::expect_true("w" %in% names(stats::coef(source)))
+  testthat::expect_identical(dim(predict(fitted, data[c("x", "z", "w")], type = "prob")), c(80L, 2L))
 })
 
 testthat::test_that("tuned and saved specifications reject a base workflow with case weights", {
@@ -52,22 +97,30 @@ testthat::test_that("tuned and saved specifications reject a base workflow with 
     testthat::expect_error(calibrated_workflow(tuned, "truth", method = method, seed = 41, tuning = tuning),
                            case_weights_error, fixed = TRUE, info = method)
   }
-  # The same tuned workflow without case weights is accepted.
-  testthat::expect_s3_class(
-    calibrated_workflow(workflows::remove_case_weights(tuned), "truth", seed = 41, tuning = tuning), "workflow")
+  # Without add_case_weights() the recipe still carries the column.
+  tuned_unweighted <- workflows::remove_case_weights(tuned)
+  testthat::expect_error(calibrated_workflow(tuned_unweighted, "truth", seed = 41, tuning = tuning),
+                         recipe_weights_error, fixed = TRUE)
+  # The same tuned workflow is accepted once its recipe is built without the column.
+  accepted <- workflows::update_recipe(tuned_unweighted, recipes::recipe(truth ~ x + z, data) |>
+    recipes::step_poly(x, degree = tune::tune("degree")))
+  testthat::expect_s3_class(calibrated_workflow(accepted, "truth", seed = 41, tuning = tuning), "workflow")
 
   # A specification saved before this check reaches the same error at fit().
   unweighted <- workflows::remove_case_weights(weighted_base())
   # Rebuild the engine of a current specification around the weighted base.
   current <- calibrated_workflow(unweighted, "truth", seed = 1)
-  model <- workflows::extract_spec_parsnip(current)
-  # set_engine() captures its arguments lazily, so pass bound values.
-  parameters <- rlang::eval_tidy(model$eng_args$parameters)
-  weighted <- weighted_base()
-  model <- parsnip::set_engine(model, "inductive", base_workflow = weighted, outcome = "truth",
-                               parameters = parameters)
-  saved_1_0_0 <- workflows::update_model(current, model)
-  testthat::expect_error(generics::fit(saved_1_0_0, data), case_weights_error, fixed = TRUE)
+  saved_1_0_0 <- function(weighted) {
+    model <- workflows::extract_spec_parsnip(current)
+    # set_engine() captures its arguments lazily, so pass bound values.
+    parameters <- rlang::eval_tidy(model$eng_args$parameters)
+    force(weighted)
+    model <- parsnip::set_engine(model, "inductive", base_workflow = weighted, outcome = "truth",
+                                 parameters = parameters)
+    workflows::update_model(current, model)
+  }
+  testthat::expect_error(generics::fit(saved_1_0_0(weighted_base()), data), case_weights_error, fixed = TRUE)
+  testthat::expect_error(generics::fit(saved_1_0_0(recipe_base(data)), data), recipe_weights_error, fixed = TRUE)
   # Without case weights the same specification fits; w is then an ordinary column.
   testthat::expect_s3_class(generics::fit(calibrated_workflow(unweighted, "truth", seed = 1), data), "workflow")
 })
@@ -75,13 +128,16 @@ testthat::test_that("tuned and saved specifications reject a base workflow with 
 testthat::test_that("calibrate_workflow() adopts a fitted weighted workflow and learns unweighted", {
   skip_if_no_integration()
   data <- weights_data()
-  earlier <- generics::fit(weighted_base(), data[1:40, ])
-  new_data <- data[61:80, c("x", "z")]
-  calibrated <- calibrate_workflow(earlier, data[41:60, c("x", "z", "truth")], "truth")
-  probabilities <- predict(calibrated, new_data, type = "prob")
-  testthat::expect_identical(dim(probabilities), c(20L, 2L))
-  testthat::expect_equal(rowSums(probabilities), rep(1, 20))
-  # Weights on the calibration rows do not enter the calibrator.
-  with_weights <- calibrate_workflow(earlier, data[41:60, ], "truth")
-  testthat::expect_identical(predict(with_weights, new_data, type = "prob"), probabilities)
+  # The recipe carries the weight column, which calibrated_workflow() rejects.
+  for (preprocessor in c("formula", "recipe")) {
+    earlier <- generics::fit(weighted_base(preprocessor), data[1:40, ])
+    new_data <- data[61:80, c("x", "z")]
+    calibrated <- calibrate_workflow(earlier, data[41:60, c("x", "z", "truth")], "truth")
+    probabilities <- predict(calibrated, new_data, type = "prob")
+    testthat::expect_identical(dim(probabilities), c(20L, 2L), info = preprocessor)
+    testthat::expect_equal(rowSums(probabilities), rep(1, 20), info = preprocessor)
+    # Weights on the calibration rows do not enter the calibrator.
+    with_weights <- calibrate_workflow(earlier, data[41:60, ], "truth")
+    testthat::expect_identical(predict(with_weights, new_data, type = "prob"), probabilities, info = preprocessor)
+  }
 })

@@ -212,7 +212,7 @@ for (method in c("ovo", "ovr")) {
   # Explicit binary64 normalization also keeps this oracle stable on x86.
   normalized <- near / (near[, 1L] + near[, 2L] + near[, 3L])
   close(predict(fit, near), predict(fit, normalized))
-  expect_error(predict(fit, x * (1 - 2e-8)), "`newdata` row sums must be within 1e-8 of one.")
+  expect_error(predict(fit, x * (1 - 2e-6)), "`newdata` row sums must be within 1e-6 of one.")
   tiny <- x[1, , drop = FALSE]
   tiny[1, ] <- c(1, 1e-310, 2e-310)
   stopifnot(all(is.finite(predict(fit, tiny))))

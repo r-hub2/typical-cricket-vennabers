@@ -35,7 +35,7 @@ shared_transfer_case <- function() {
       if (object$output == "unknown") names(p)[1L] <- ".pred_unknown"
       if (object$output == "nonfinite") p[1L, 1L] <- Inf
       if (object$output == "range") p[1L, 1L] <- -0.1
-      if (object$output == "sum") p <- p * (1 - 2e-8)
+      if (object$output == "sum") p <- p * (1 - 2e-6)
       if (object$output == "tolerance") p <- p * (1 - 5e-9)
       if (object$output == "rows") p <- p[-1L, , drop = FALSE]
     }

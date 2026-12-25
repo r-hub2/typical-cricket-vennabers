@@ -16,7 +16,7 @@
       !identical(sort(names(predictions)), sort(expected)) ||
       !all(vapply(predictions, function(x) is.numeric(x) && length(x) == length(truth) &&
                     all(is.finite(x)) && (regression || all(x >= 0 & x <= 1)), logical(1))) ||
-      (!regression && any(abs(rowSums(predictions[expected]) - 1) > 1e-8))) {
+      (!regression && !all(.is_unit_total(.row_totals(as.matrix(predictions[expected])))))) {
     stop("Candidate predictions must contain every assessment row and finite ",
          if (regression) "numeric predictions." else "class probabilities.", call. = FALSE)
   }
