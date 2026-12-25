@@ -2,7 +2,8 @@ testthat::test_that("a fresh process and its future worker load the vennabers un
   # Every function of the loaded namespace, as source text without srcrefs.
   fingerprint <- function() {
     ns <- asNamespace("vennabers")
-    names <- sort(Filter(function(name) is.function(get(name, ns)), ls(ns, all.names = TRUE)))
+    # The radix method sorts alike in every locale; the processes can differ in theirs.
+    names <- sort(Filter(function(name) is.function(get(name, ns)), ls(ns, all.names = TRUE)), method = "radix")
     list(version = format(packageVersion("vennabers")),
          functions = vapply(names, function(name) paste(deparse(get(name, ns)), collapse = "\n"), ""))
   }

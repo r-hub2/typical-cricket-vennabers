@@ -1,6 +1,7 @@
 ACM
 Abers
 CMD
+CMRG
 COPA
 CVAP
 CVAR
@@ -17,11 +18,13 @@ IVAR
 Isotonic
 KJ
 Knerr
+L'Ecuyer
 LM
 Lifecycle
 MAPIE
 MCB
 Manokhin
+Mersenne
 Multiclass
 Nonfinite
 NumPy
@@ -50,6 +53,7 @@ Smola
 Springer
 Trainability
 UNC
+Untuned
 Vovk
 XGBoost
 Zadrozny
@@ -61,6 +65,8 @@ disjointness
 doi
 et
 frac
+glm
+glm's
 ij
 integrations
 isotonic
@@ -95,6 +101,7 @@ postprocessor
 postprocessor's
 postprocessors
 pre
+pred
 preprint
 preprocessor
 preselect
@@ -112,6 +119,7 @@ rsample's
 rset
 rsplit
 runnable
+schema's
 schemas
 scikit
 serializable
@@ -128,6 +136,7 @@ tunable
 uncalibrated
 unconverged
 underconfident
+unencoded
 unexecuted
 unregularized
 unrepeated
@@ -135,6 +144,7 @@ unrounded
 unselected
 unstratified
 unsummarized
+untuned
 venn
 winsorized
 xgboost
