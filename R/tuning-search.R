@@ -9,6 +9,13 @@
   ids <- if ("id2" %in% names(plan)) paste(plan$id, plan$id2, sep = "/") else as.character(plan$id)
   .validate_names(ids, paste(label, "resample ID"))
   splits <- lapply(seq_len(nrow(plan)), function(i) .split_positions(plan$splits[[i]], data, ids[i]))
+  # The check above ignores columns the workflow does not select, but the proxy
+  # workflow would hand them to its candidates as predictors.
+  plan$splits <- lapply(plan$splits, function(split) {
+    selected <- names(split$data) %in% names(data)
+    if (!all(selected)) split$data <- split$data[selected]
+    split
+  })
   list(rset = plan, positions = stats::setNames(splits, ids))
 }
 

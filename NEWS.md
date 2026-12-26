@@ -2,7 +2,8 @@
 
 No function, argument or default changes: code written for 1.0.0 runs
 unchanged and gives the same results, except for full-model fits with a Cross
-fold named `Full1`, for tuned fits with a `seed`, for fits with a `seed`
+fold named `Full1`, for tuned fits with a `seed`, for tuned fits whose
+resamples carry columns the workflow does not select, for fits with a `seed`
 inside `tune::fit_resamples()` or under a non-default RNG kind, for multiclass
 fits on x86_64 (Linux, Windows and Intel Macs), and for base workflows with
 case weights, which are now an error (see "Changed results"), and for `joint`
@@ -48,6 +49,22 @@ errors").
   still restored afterwards. Fits with `seed = NULL` keep drawing from your
   stream and are unchanged. A `seed` in `corp_plot()` likewise draws its band
   replicates under the default kind.
+- Tuning resamples prepared on data with more columns than
+  `calibrated_workflow()` selects no longer pass the extra columns to the
+  candidates. In 1.0.0 the inner search used them as predictors when the base
+  workflow takes every column, as with `y ~ .` or `everything()`. It then
+  scored another model than the one fitted, without a message: with an extra
+  column that leaks the outcome, the scores were far too good and the chosen
+  candidate could be wrong. This affected Grid and Bayes searches with the
+  `resamples` of `tuning$model` or `tuning$calibration`, or with
+  `joint_resamples`. The search now gives the same scores and choice as with
+  resamples prepared on the selected columns alone. The fitted models never
+  saw the extra columns, but their settings may have been chosen wrongly:
+  refit such workflows. Base recipes and formulas that name their predictors
+  were not affected, and results for resamples without extra columns are
+  unchanged. With a `schema`, only `two_stage` model searches were affected in
+  this way; calibration searches, `joint` model searches and `joint_resamples`
+  stopped with "No eligible ... candidate" and now work.
 - `calibrated_workflow()` now stops with "The base workflow must not carry
   case weights" when its base workflow has case weights from
   `workflows::add_case_weights()`. In 1.0.0 such a workflow fitted without a

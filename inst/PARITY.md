@@ -372,6 +372,15 @@ are not deviations of a reference (no D entry), and NEWS lists each one under
   normalization and coupling can still differ from the reference in the last
   bit, inside the tolerance. Evidence:
   `test-multiclass-binary64.R`.
+- **Unselected columns in tuning resamples (vennabers 1.0.0, corrected in
+  1.1.0).** The binding check of prepared resamples ignores columns that the
+  calibrated workflow does not select, but the Grid and Bayes searches handed
+  them to the candidates. A base workflow that takes every column, as with
+  `y ~ .`, then learned from them in the search and not in the final fit, so
+  scores and the chosen candidate could be wrong. This held for model and
+  calibration resamples and for `joint_resamples`. Now the search keeps only
+  the selected columns. Results for resamples without extra columns are
+  bitwise unchanged. Evidence: `test-prepared-resample-columns.R`.
 
 ## Outside the agreed scope
 
