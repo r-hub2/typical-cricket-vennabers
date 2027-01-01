@@ -3,23 +3,6 @@ source(system.file("examples", "assertions.R", package = "vennabers"), local = T
 
 testthat::test_that("frozen-multiclass-regression", {
   skip_if_no_integration("nnet")
-  error <- function(expr, text) {
-    e <- tryCatch(force(expr), error = identity)
-    if (!inherits(e, "error") || !grepl(text, conditionMessage(e), fixed = TRUE)) {
-      stop("Expected ", text, ": ", if (inherits(e, "error")) conditionMessage(e) else "no error")
-    }
-  }
-  close <- function(actual, expected, s = NULL) {
-    stopifnot(identical(dim(actual), dim(expected)), length(actual) == length(expected),
-              all(is.finite(actual)), all(is.finite(expected)))
-    tolerance <- if (is.null(s)) 1e-10 else 1e-10 * s + 1e-10 * abs(expected)
-    stopifnot(all(abs(actual - expected) <= tolerance))
-  }
-  matrix_prob <- function(workflow, data) {
-    p <- as.matrix(predict(workflow, data, type = "prob"))
-    colnames(p) <- sub("^\\.pred_", "", colnames(p))
-    p
-  }
   set.seed(904)
   data <- data.frame(x = rnorm(360), z = rnorm(360))
   data$truth <- factor(rep(c("third", "first", "second"), 120),
@@ -43,7 +26,7 @@ testthat::test_that("frozen-multiclass-regression", {
         d[1:120, ], data_calibration = d[121:200, ])
       calibration <- d[201:320, ]
       new <- d[321:360, c("x", "z")]
-      if (post) stopifnot(max(abs(matrix_prob(model, new) - matrix_prob(frozen, new))) > 1e-4)
+      if (post) stopifnot(max(abs(probability_matrix(model, new) - probability_matrix(frozen, new))) > 1e-4)
       cases[[length(cases) + 1L]] <- list(model = model, calibration = calibration, new = new)
     }
   }
@@ -64,19 +47,17 @@ testthat::test_that("frozen-multiclass-regression", {
   }
 
   # Guard learning only after the complete original procedures have been fitted.
-  guards <- list(c("stats", "glm.fit"), c("stats", "lm.fit"), c("nnet", "multinom"),
-                 c("workflows", "fit.workflow"), c("recipes", "prep.recipe"))
-  if (post_available) guards <- c(guards, list(c("tailor", "fit.tailor"), c("mgcv", "gam")))
-  for (g in guards) trace(g[2L], where = asNamespace(g[1L]), tracer = quote(stop("Unexpected learning")), print = FALSE)
-  on.exit(for (g in guards) untrace(g[2L], where = asNamespace(g[1L])), add = TRUE)
+  unblock_learning <- block_calls(c(workflows = "fit.workflow", recipes = "prep.recipe", stats = "glm.fit", stats = "lm.fit", nnet = "multinom",
+    if (post_available) c(tailor = "fit.tailor", mgcv = "gam")))
+  on.exit(unblock_learning(), add = TRUE)
 
   for (case in cases) {
     model <- case$model
     calibration <- case$calibration
     new <- case$new
     classes <- levels(calibration$truth)
-    final_cal <- matrix_prob(model, calibration[c("x", "z")])
-    final_new <- matrix_prob(model, new)
+    final_cal <- probability_matrix(model, calibration[c("x", "z")])
+    final_new <- probability_matrix(model, new)
     # Input factor order may differ; only the stored workflow defines class order.
     calibration$truth <- factor(calibration$truth, levels = rev(classes))
     for (method in c("ovo", "ovr")) for (precision in list(NULL, 0, 2, -1)) {
@@ -85,15 +66,14 @@ testthat::test_that("frozen-multiclass-regression", {
                                   precision = precision, loss = default_loss)
         manual <- venn_abers(factor(calibration$truth, levels = classes), final_cal,
                              method = method, precision = precision)
-        trace("venn_abers", where = asNamespace("vennabers"),
-              tracer = quote(stop("Unexpected calibration learning")), print = FALSE)
+        unblock <- block_calls(c(vennabers = "venn_abers"))
         for (loss in c("log", "brier")) {
           expected <- predict(manual, final_new, type = "details", loss = loss)
           actual <- venn_abers_details(fit, new, loss = loss)
-          close(as.matrix(actual$prediction), expected$prediction)
+          expect_close(as.matrix(actual$prediction), expected$prediction)
           parts <- if (method == "ovo") expected$pairs else expected$classes
-          close(as.matrix(actual$details[c("lower", "upper", "probability")]),
-                as.matrix(parts[c("lower", "upper", "probability")]))
+          expect_close(as.matrix(actual$details[c("lower", "upper", "probability")]),
+                       as.matrix(parts[c("lower", "upper", "probability")]))
           cls <- predict(fit, new, type = "class", loss = loss)$.pred_class
           assert_conditions(identical(actual$prediction, predict(fit, new, loss = loss)),
                     identical(names(actual$prediction), paste0(".pred_", classes)),
@@ -119,7 +99,7 @@ testthat::test_that("frozen-multiclass-regression", {
                   identical(fit$parameters$effective$precision, precision), fit$loss == default_loss,
                   is.null(fit$event_class), is.null(fit$parameters$effective$event_level),
                   identical(predict(fit, new), do.call(rbind, lapply(seq_len(nrow(new)), function(i) predict(fit, new[i, ])))))
-        untrace("venn_abers", where = asNamespace("vennabers"))
+        unblock()
       }
       changed <- calibration
       changed$truth <- rev(changed$truth)
@@ -129,12 +109,12 @@ testthat::test_that("frozen-multiclass-regression", {
         identical(predict(other, new), predict(other, transform(new, truth = NA))))
     }
     for (method in c("ovo", "ovr")) {
-      error(calibrate_workflow(model, calibration[calibration$truth != classes[1L], ], "truth", classification = method),
+      expect_error_text(calibrate_workflow(model, calibration[calibration$truth != classes[1L], ], "truth", classification = method),
         "Every class in `truth` must be observed in the calibration set")
-      error(calibrate_workflow(model, calibration, "truth", classification = method, event_level = "first"),
+      expect_error_text(calibrate_workflow(model, calibration, "truth", classification = method, event_level = "first"),
         "`event_level` requires classification = 'binary'.")
     }
-    if (length(classes) == 3L) error(calibrate_workflow(model, calibration, "truth"),
+    if (length(classes) == 3L) expect_error_text(calibrate_workflow(model, calibration, "truth"),
       "Frozen workflow must retain exactly two classes in the trained outcome order.")
   }
 
@@ -148,12 +128,11 @@ testthat::test_that("frozen-multiclass-regression", {
       fit <- do.call(calibrate_workflow, c(list(model, cal, "truth"), options))
       manual <- do.call(venn_abers_regression, c(list(cal$truth, predict(model, cal[c("x", "z")])$.pred),
                                                options[!vapply(options, is.null, logical(1))]))
-      trace("venn_abers_regression", where = asNamespace("vennabers"),
-            tracer = quote(stop("Unexpected calibration learning")), print = FALSE)
+      unblock <- block_calls(c(vennabers = ".venn_abers_regression"))
       expected <- predict(manual, predict(model, new)$.pred)
       actual <- venn_abers_details(fit, new)
-      close(actual$prediction$.pred, expected$prediction, scale)
-      close(as.matrix(actual$details[c("prediction", "lower", "upper")]), as.matrix(expected), scale)
+      expect_close(actual$prediction$.pred, expected$prediction, scale)
+      expect_close(as.matrix(actual$details[c("prediction", "lower", "upper")]), as.matrix(expected), scale)
       assert_conditions(identical(actual$prediction, predict(fit, new)),
                 identical(actual$prediction, predict(fit, new, type = "numeric")),
                 identical(names(actual$prediction), ".pred"), is.double(actual$prediction$.pred),
@@ -172,7 +151,7 @@ testthat::test_that("frozen-multiclass-regression", {
         stopifnot(identical(detail$prediction, predict(fit, small)), nrow(detail$details) == n,
                   identical(names(detail$details), names(actual$details)), is.double(detail$prediction$.pred))
       }
-      untrace("venn_abers_regression", where = asNamespace("vennabers"))
+      unblock()
     }
   }
   model <- regressors[[1L]]
@@ -183,35 +162,35 @@ testthat::test_that("frozen-multiclass-regression", {
   stopifnot(!identical(other$calibrator, fit$calibrator), identical(other$models, fit$models))
   for (name in c("classification", "event_level", "loss", "precision")) {
     value <- list(classification = "binary", event_level = "first", loss = "log", precision = NULL)[name]
-    error(do.call(calibrate_workflow, c(list(model, calibration, "truth"), value)), "Regression does not accept")
+    expect_error_text(do.call(calibrate_workflow, c(list(model, calibration, "truth"), value)), "Regression does not accept")
   }
   for (value in list(NULL, "log", "brier")) {
-    error(predict(fit, new, loss = value), "Regression does not accept")
-    error(venn_abers_details(fit, new, loss = value), "Regression does not accept")
+    expect_error_text(predict(fit, new, loss = value), "Regression does not accept")
+    expect_error_text(venn_abers_details(fit, new, loss = value), "Regression does not accept")
   }
-  for (type in c("prob", "class", "conf_int", "pred_int")) error(predict(fit, new, type = type),
+  for (type in c("prob", "class", "conf_int", "pred_int")) expect_error_text(predict(fit, new, type = type),
     "`type` must be one of: numeric.")
   for (m in list(0, -1, 1.5, 60, Inf, NA_real_, TRUE, "1", numeric(), c(1, 2))) {
-    error(calibrate_workflow(model, calibration, "truth", m = m), "`m` must be")
+    expect_error_text(calibrate_workflow(model, calibration, "truth", m = m), "`m` must be")
   }
   for (epsilon in list(0, 1, -1, 1e-10, Inf, NA_real_, TRUE, "1", numeric(), c(.1, .2))) {
-    error(calibrate_workflow(model, calibration, "truth", epsilon = epsilon),
+    expect_error_text(calibrate_workflow(model, calibration, "truth", epsilon = epsilon),
       if (identical(epsilon, 1e-10)) "`m` must be a whole number with 1 <= m" else "`epsilon` must be one number strictly between 0 and 1.")
   }
-  error(calibrate_workflow(model, calibration, "truth", m = 1, epsilon = .1), "Supply only one of `m` and `epsilon`.")
-  for (k in 1:2) error(calibrate_workflow(model, calibration[seq_len(k), ], "truth"), "at least three")
+  expect_error_text(calibrate_workflow(model, calibration, "truth", m = 1, epsilon = .1), "Supply only one of `m` and `epsilon`.")
+  for (k in 1:2) expect_error_text(calibrate_workflow(model, calibration[seq_len(k), ], "truth"), "at least three")
   for (truth in list(rep(7, 3), c(0, 1, 0), c(-2, 0, 3))) {
     cal <- calibration[1:3, ]
     cal$truth <- truth
     f <- calibrate_workflow(model, cal, "truth")
     expected <- predict(venn_abers_regression(truth, predict(model, cal)$.pred), predict(model, new)$.pred)
-    close(as.matrix(venn_abers_details(f, new)$details[c("prediction", "lower", "upper")]), as.matrix(expected), 1)
+    expect_close(as.matrix(venn_abers_details(f, new)$details[c("prediction", "lower", "upper")]), as.matrix(expected), 1)
     if (all(truth == 7)) stopifnot(all(predict(f, new)$.pred == 7))
   }
   for (truth in list(factor(rep("a", 120)), rep(NA_real_, 120), rep(Inf, 120), as.character(calibration$truth))) {
     bad <- calibration
     bad$truth <- truth
-    error(calibrate_workflow(model, bad, "truth"),
+    expect_error_text(calibrate_workflow(model, bad, "truth"),
       if (anyNA(truth)) "Outcome 'truth' must be nonmissing" else "`frozen regression truth` must be a numeric vector")
   }
 
@@ -263,9 +242,9 @@ testthat::test_that("frozen-multiclass-regression", {
     stopifnot(calls == before)
     for (output in c("rows", "missing", "extra", "unknown", "duplicate", "inf", "string",
                      "negative", "range", "sum", "error")) {
-      error(calibrate_workflow(reference, cal, "truth", classification = method), "Frozen calibration base workflow")
-      error(predict(fit, new), "Inductive1 base workflow")
-      error(venn_abers_details(fit, new), "Inductive1 base workflow")
+      expect_error_text(calibrate_workflow(reference, cal, "truth", classification = method), "Frozen calibration base workflow")
+      expect_error_text(predict(fit, new), "Inductive1 base workflow")
+      expect_error_text(venn_abers_details(fit, new), "Inductive1 base workflow")
     }
     output <- "nan"
     stopifnot(identical(which(rowSums(is.na(predict(fit, new))) == length(fit$class_levels)), 1L),
@@ -274,14 +253,14 @@ testthat::test_that("frozen-multiclass-regression", {
       # One observation per class exercises minimal nonempty subproblems.
       small <- cal[match(levels(cal$truth), cal$truth), ]
       fit <- calibrate_workflow(reference, small, "truth", classification = method, precision = precision)
-      manual <- venn_abers(small$truth, matrix_prob(reference, small[c("x", "z")]), method = method, precision = precision)
+      manual <- venn_abers(small$truth, probability_matrix(reference, small[c("x", "z")]), method = method, precision = precision)
       for (loss in c("log", "brier")) {
         actual <- venn_abers_details(fit, new, loss = loss)
-        expected <- predict(manual, matrix_prob(reference, new), loss = loss, type = "details")
-        close(as.matrix(actual$prediction), expected$prediction)
+        expected <- predict(manual, probability_matrix(reference, new), loss = loss, type = "details")
+        expect_close(as.matrix(actual$prediction), expected$prediction)
         parts <- if (method == "ovo") expected$pairs else expected$classes
-        close(as.matrix(actual$details[c("lower", "upper", "probability")]),
-              as.matrix(parts[c("lower", "upper", "probability")]))
+        expect_close(as.matrix(actual$details[c("lower", "upper", "probability")]),
+                     as.matrix(parts[c("lower", "upper", "probability")]))
         if (output == "tie" && is.null(precision)) stopifnot(all(predict(fit, new, type = "class", loss = loss)$.pred_class == levels(cal$truth)[1L]))
       }
     }
@@ -295,9 +274,9 @@ testthat::test_that("frozen-multiclass-regression", {
   venn_abers_details(fit, new[0, ])
   stopifnot(calls == before)
   for (output in c("rows", "missing", "extra", "unknown", "duplicate", "inf", "string", "error")) {
-    error(calibrate_workflow(reference, calibration, "truth"), "Frozen calibration base")
-    error(predict(fit, new), "Inductive1 base")
-    error(venn_abers_details(fit, new), "Inductive1 base")
+    expect_error_text(calibrate_workflow(reference, calibration, "truth"), "Frozen calibration base")
+    expect_error_text(predict(fit, new), "Inductive1 base")
+    expect_error_text(venn_abers_details(fit, new), "Inductive1 base")
   }
   output <- "nan"
   # This lm workflow does not impute, so rows with a missing x are lost as well.
@@ -310,14 +289,14 @@ testthat::test_that("frozen-multiclass-regression", {
   cal <- data.frame(x = 1:3, z = 0, truth = c(-1e16, -3, -3))
   fit <- calibrate_workflow(reference, cal, "truth")
   actual <- venn_abers_details(fit, data.frame(x = 0, z = 0))
-  close(as.matrix(actual$details[c("prediction", "lower", "upper")]),
-        matrix(c(-1e16 / 2 - 3 / 2, -1e16, -3), 1), 1)
+  expect_close(as.matrix(actual$details[c("prediction", "lower", "upper")]),
+               matrix(c(-1e16 / 2 - 3 / 2, -1e16, -3), 1), 1)
   for (s in c(1e-9, 1, 1e9)) for (shift in c(0, 100)) {
     cal <- data.frame(x = rep(s * shift, 5), z = 0, truth = s * (c(0, 0, 0, 4, 10) + shift))
     fit <- calibrate_workflow(reference, cal, "truth")
     actual <- venn_abers_details(fit, cal[1L, c("x", "z")])
-    close(as.matrix(actual$details[c("prediction", "lower", "upper")]),
-          matrix(s * (c(116 / 33, 4 / 3, 4) + shift), 1), s)
+    expect_close(as.matrix(actual$details[c("prediction", "lower", "upper")]),
+                 matrix(s * (c(116 / 33, 4 / 3, 4) + shift), 1), s)
   }
 
   skip_if_no_packages("tailor", "probably", "mgcv")
@@ -329,12 +308,6 @@ source(system.file("examples", "assertions.R", package = "vennabers"), local = T
 
 testthat::test_that("fit diagnoses of frozen and trained workflows show their VA calibrators", {
   skip_if_no_integration("nnet")
-  error <- function(expr, text) {
-    e <- tryCatch(force(expr), error = identity)
-    if (!inherits(e, "error") || !grepl(text, conditionMessage(e), fixed = TRUE)) {
-      stop("Expected ", text, ": ", if (inherits(e, "error")) conditionMessage(e) else "no error")
-    }
-  }
   path <- tempfile(fileext = ".pdf")
   grDevices::pdf(path)
   layout <- graphics::par("mfrow")
@@ -396,7 +369,7 @@ testthat::test_that("fit diagnoses of frozen and trained workflows show their VA
   for (fit in regression) {
     assert_conditions(identical(plot(fit, c("map", "width")), plot(fit$calibrator)),
                       identical(plot(fit, xlim = c(-1, 1)), plot(fit$calibrator, xlim = c(-1, 1))))
-    for (bad in list("log", "brier", NULL)) error(plot(fit, loss = bad), "Regression does not accept `loss`.")
+    for (bad in list("log", "brier", NULL)) expect_error_text(plot(fit, loss = bad), "Regression does not accept `loss`.")
   }
 
   # Postprocessing models are source models before the VA calibrator: the
@@ -433,27 +406,27 @@ testthat::test_that("fit diagnoses of frozen and trained workflows show their VA
     assert_conditions(identical(both, plot(fit)), length(drawn) == 7L,
                       all(vapply(drawn, identical, TRUE, c(4L, 2L))),
                       identical(graphics::par("mfrow"), layout))
-    error(plot(fit, ylim = "bad"), "'ylim'")
+    expect_error_text(plot(fit, ylim = "bad"), "'ylim'")
     assert_conditions(identical(graphics::par("mfrow"), layout))
-    for (bad in list("hinge", NA_character_)) error(plot(fit, loss = bad), "`loss` must be one of: log, brier.")
-    error(plot(fit, which = "fit"), "`which` must be one or more distinct values of: map, width.")
+    for (bad in list("hinge", NA_character_)) expect_error_text(plot(fit, loss = bad), "`loss` must be one of: log, brier.")
+    expect_error_text(plot(fit, which = "fit"), "`which` must be one or more distinct values of: map, width.")
     broken <- fit
     broken$pair_models[[2L]]$calibrator <- NULL
-    error(plot(broken), "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
+    expect_error_text(plot(broken), "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
     broken$pair_models <- NULL
-    error(plot(broken), "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
+    expect_error_text(plot(broken), "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
   }
 
   # A fit without a VA calibrator stops clearly.
   for (fit in c(fits[c(1L, length(frozen) + 2L)], regression)) {
     broken <- fit
     broken$calibrator <- NULL
-    error(plot(broken), "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
+    expect_error_text(plot(broken), "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
     broken$calibrator <- unclass(fit$calibrator)
-    error(plot(broken), "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
+    expect_error_text(plot(broken), "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
   }
-  error(plot(structure(list(), class = "vennabers_fit")),
-        "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
+  expect_error_text(plot(structure(list(), class = "vennabers_fit")),
+                    "`x` must be a fitted calibrated_workflow() or calibrate_workflow().")
 
   testthat::expect_true(TRUE)
 })

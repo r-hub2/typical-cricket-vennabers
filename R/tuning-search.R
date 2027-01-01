@@ -12,17 +12,43 @@
   # The check above ignores columns the workflow does not select, but the proxy
   # workflow would hand them to its candidates as predictors.
   plan$splits <- lapply(plan$splits, function(split) {
-    selected <- names(split$data) %in% names(data)
-    if (!all(selected)) split$data <- split$data[selected]
+    bound <- .split_data(split)
+    selected <- names(bound) %in% names(data)
+    if (!all(selected)) split$data <- bound[selected]
     split
   })
   list(rset = plan, positions = stats::setNames(splits, ids))
 }
 
-# Public only as the parsnip proxy engine entry point.
+# Case weights pass through a native search as one more column of the checked
+# resamples: tune cuts it with the rows, and the proxy workflow names it.
+# Resample providers, parameter ranges and scores see the data without it.
+.carry_weights <- function(plan, data, outcome, label, weights) {
+  if (is.null(weights)) return(plan)
+  domain <- list(y = data[[outcome]], classes = levels(data[[outcome]]), weights = weights)
+  for (id in names(plan$positions)) {
+    .require_weighted_rows(plan$positions[[id]]$analysis, paste("The training set of", label, "resample", sQuote(id)), domain)
+  }
+  plan$weight_column <- .free_weight_column(names(data))
+  column <- hardhat::importance_weights(weights)
+  plan$rset$splits <- lapply(plan$rset$splits, function(split) {
+    split$data[[plan$weight_column]] <- column
+    split
+  })
+  plan
+}
+
+# Public only as the parsnip proxy engine entry point. The names in `...` are
+# tune() IDs of the user, so `weights` is no formal argument: without case
+# weights it is an ID like any other.
 #' @export
 fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
   candidate_values <- list(...)
+  weights <- NULL
+  if (isTRUE(parameters$weighted)) {
+    weights <- candidate_values$weights
+    candidate_values$weights <- NULL
+  }
   if (!is.null(parameters$candidates)) {
     index <- match(candidate_values$candidate_id, parameters$candidates$id)
     if (length(index) != 1L || is.na(index)) stop("Unknown grid candidate ID.", call. = FALSE)
@@ -36,13 +62,13 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
     if (is.null(candidate$parameters)) {
       data <- as.data.frame(x)
       data[[outcome]] <- y
-      .fit_base_model(candidate$workflow, data, parameters$counter)
+      .fit_base_model(candidate$workflow, data, parameters$counter, weights)
     } else {
-      data <- .calibrated_fit_data(x, y, candidate$workflow, outcome, candidate$parameters)
+      data <- .calibrated_fit_data(x, y, outcome, candidate$parameters)
       seed <- candidate$parameters$requested$seed
       if (!is.null(seed)) .local_seed(seed)
       .fit_calibrated_components(candidate$workflow, data, outcome,
-        candidate$parameters, candidate$tuning_plan)
+        candidate$parameters, candidate$tuning_plan, weights)
     }
   }, error = function(e) record(candidate_values, conditionMessage(e)))
   record(candidate_values, NA_character_)
@@ -64,43 +90,46 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
 }
 
 .bayes_proxy_workflow <- function(data, outcome, event_level, classification,
-                                  candidate_plan, counter, ids, fit_log) {
+                                  candidate_plan, counter, ids, fit_log, weight_column = NULL) {
   .register_grid_proxy()
   mode <- if (is.numeric(data[[outcome]])) "regression" else "classification"
+  engine <- .proxy_engine(weight_column)
   spec <- parsnip::new_model_spec("vennabers_grid", args = list(), eng_args = NULL,
-                                  mode = mode, method = NULL, engine = "proxy")
-  spec <- parsnip::set_engine(spec, "proxy", outcome = outcome,
-    parameters = list(candidate_plan = candidate_plan,
+                                  mode = mode, method = NULL, engine = engine)
+  spec <- parsnip::set_engine(spec, engine, outcome = outcome,
+    parameters = c(list(candidate_plan = candidate_plan,
       candidates = NULL, event_level = event_level, classification = classification,
-      counter = counter, fit_log = fit_log))
-  for (id in unname(ids)) spec$eng_args[[id]] <- rlang::new_quosure(tune::tune(id), env = emptyenv())
+      counter = counter, fit_log = fit_log), if (!is.null(weight_column)) list(weighted = TRUE)))
+  placeholders <- lapply(stats::setNames(nm = unname(ids)), function(id) rlang::new_quosure(tune::tune(id), env = emptyenv()))
+  spec <- .replace_engine_arguments(spec, placeholders)
   carrier <- rlang::inject(workflows::add_variables(
     workflows::workflow(),
     outcomes = .integration_select_outcome(!!outcome, !!classification, !!mode),
     predictors = tidyselect::everything(),
     blueprint = hardhat::default_xy_blueprint(intercept = FALSE, allow_novel_levels = TRUE)))
-  workflows::add_model(carrier, spec)
+  .name_weights(workflows::add_model(carrier, spec), weight_column)
 }
 
 # The stand-in ID lets one native tune_grid() run the complete candidate grid.
 .grid_proxy_workflow <- function(data, outcome, event_level, classification,
-                                 candidates, candidate_plan, counter) {
+                                 candidates, candidate_plan, counter, weight_column = NULL) {
   .register_grid_proxy()
   mode <- if (is.numeric(data[[outcome]])) "regression" else "classification"
+  engine <- .proxy_engine(weight_column)
   spec <- parsnip::new_model_spec("vennabers_grid", args = list(), eng_args = NULL,
-                                  mode = mode, method = NULL, engine = "proxy")
-  spec <- parsnip::set_engine(spec, "proxy", candidate_id = tune::tune("candidate_id"),
+                                  mode = mode, method = NULL, engine = engine)
+  spec <- parsnip::set_engine(spec, engine, candidate_id = tune::tune("candidate_id"),
                               outcome = outcome,
-                              parameters = list(candidate_plan = candidate_plan,
+                              parameters = c(list(candidate_plan = candidate_plan,
                                 candidates = candidates, event_level = event_level,
                                 classification = classification,
-                                counter = counter))
+                                counter = counter), if (!is.null(weight_column)) list(weighted = TRUE)))
   carrier <- rlang::inject(workflows::add_variables(
     workflows::workflow(),
     outcomes = .integration_select_outcome(!!outcome, !!classification, !!mode),
     predictors = tidyselect::everything(),
     blueprint = hardhat::default_xy_blueprint(intercept = FALSE, allow_novel_levels = TRUE)))
-  workflows::add_model(carrier, spec)
+  .name_weights(workflows::add_model(carrier, spec), weight_column)
 }
 
 .grid_budget <- function(search, plans, candidate_plan, classes) {
@@ -149,20 +178,15 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
 # note and a summary bar) that suppressMessages() does not catch, so they are
 # muffled here. The notes stay in the native results.
 .inner_search <- function(expr, verbose = FALSE) {
-  rlang::local_bindings(progress_env = NULL, progress_catalog = NULL,
-    progress_active = FALSE, progress_started = FALSE,
-    .env = utils::getFromNamespace("tune_env", "tune"))
+  .local_tune_progress()
   if (verbose) return(expr)
   withCallingHandlers(suppressMessages(expr),
     cli_message = function(condition) invokeRestart("cli_message_handled"))
 }
 
 .grid_select <- function(search, data, outcome, event_level, classification,
-                         candidate_plan, label, counter) {
-  # yardstick caches column selections in tune's shared progress environment.
-  # Nested binary searches must not reuse or overwrite multiclass selections.
-  rlang::local_bindings(known_selections = NULL,
-    .env = utils::getFromNamespace("tune_env", "tune"))
+                         candidate_plan, label, counter, weights = NULL) {
+  .local_yardstick_cache()
   if (!is.null(search$grid_size)) {
     params <- dials::finalize(search$param_info, data)
     generated <- if (is.null(search$seed)) dials::grid_space_filling(params, size = search$grid_size) else
@@ -170,7 +194,7 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
     search$grid <- .checked_grid(generated, search$ids, label)
     search$candidate_ids <- sprintf("%s_%03d", label, seq_len(nrow(search$grid)))
   }
-  plan <- .tuning_resamples(search$resamples, data, label)
+  plan <- .carry_weights(.tuning_resamples(search$resamples, data, label), data, outcome, label, weights)
   plans <- plan$positions
   budget <- .grid_budget(search, plans, candidate_plan, classes = levels(data[[outcome]]))
   initial_fits <- counter$n
@@ -190,7 +214,7 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
   }
   result <- tryCatch(.inner_search(suppressWarnings(tune::tune_grid(
     .grid_proxy_workflow(data, outcome, event_level, classification,
-                         candidates_with_values, candidate_plan, counter),
+                         candidates_with_values, candidate_plan, counter, plan$weight_column),
     resamples = plan$rset,
     grid = data.frame(candidate_id = candidates$id),
     param_info = dials::parameters(dials::new_qual_param(
@@ -216,8 +240,7 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
   candidates <- scored$candidates
   eligible <- scored$eligible
   if (!length(eligible)) stop("No eligible ", label, " grid candidate: ",
-    paste(c(stats::na.omit(candidates$reason), unique(tune::collect_notes(result)$note)),
-      collapse = " | "), call. = FALSE)
+    paste(.shortfall_reasons(candidates, .native_notes(result, label), weights), collapse = " | "), call. = FALSE)
   direction <- attr(search$primary_metric, "direction")
   if (!direction %in% c("minimize", "maximize")) stop("Selection metric needs a direction.", call. = FALSE)
   best <- eligible[if (direction == "minimize") which.min(candidates$estimate[eligible]) else
@@ -260,8 +283,9 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
   data.frame(step = step, resample = resample, location = location, note = note, stringsAsFactors = FALSE)
 }
 
-# Native notes of excluded candidates would be lost with the filtered GP input.
-.bayes_notes <- function(result, step, rows = seq_len(nrow(result))) {
+# One row per native note, with its resample. Bayes also keeps them because those of
+# excluded candidates would be lost with the filtered GP input.
+.native_notes <- function(result, step, rows = seq_len(nrow(result))) {
   ids <- if ("id2" %in% names(result)) paste(result$id, result$id2, sep = "/") else result$id
   notes <- lapply(rows, function(i) {
     x <- result$.notes[[i]]
@@ -269,6 +293,17 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
     .note_rows(step, ids[[i]], if ("location" %in% names(x)) x$location else NA_character_, x$note)
   })
   do.call(rbind, c(list(.note_rows()), notes))
+}
+
+# Excluded candidates and native notes explain why a search has too few
+# candidates. A nested training set without positive weight in some class fails
+# every candidate alike, so that note and its resample say it all.
+.shortfall_reasons <- function(candidates, notes, weights) {
+  if (!is.null(weights)) {
+    unweighted <- notes[grepl("with a positive case weight", notes$note, fixed = TRUE), , drop = FALSE]
+    if (nrow(unweighted)) return(unique(paste0(unweighted$resample, ": ", unweighted$note)))
+  }
+  c(stats::na.omit(candidates$reason), unique(notes$note))
 }
 
 # Keep parameter columns distinct from candidate metadata.
@@ -352,7 +387,7 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
   attempted <- lapply(fit_log$fits, `[[`, "values")
   values <- if (length(rows)) .bayes_new_values(result, ledger$ids, after) else
     if (length(attempted)) unique(do.call(rbind, attempted)) else ledger$values[0L, , drop = FALSE]
-  notes <- if (length(rows)) .bayes_notes(result, name, rows) else logged
+  notes <- if (length(rows)) .native_notes(result, name, rows) else logged
   if (!nrow(values) || all(.candidate_key(values) %in% names(ledger$known))) {
     return(list(kind = "repeated", values = values, notes = notes))
   }
@@ -391,11 +426,9 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
 }
 
 .bayes_select <- function(search, data, outcome, event_level, classification,
-                          candidate_plan, label, counter) {
-  # Keep the same metric-cache boundary as Grid, including Bayes initialization.
-  rlang::local_bindings(known_selections = NULL,
-    .env = utils::getFromNamespace("tune_env", "tune"))
-  plan <- .tuning_resamples(search$resamples, data, label)
+                          candidate_plan, label, counter, weights = NULL) {
+  .local_yardstick_cache()
+  plan <- .carry_weights(.tuning_resamples(search$resamples, data, label), data, outcome, label, weights)
   plans <- plan$positions
   initial_fits <- counter$n
   started <- proc.time()[3L]
@@ -409,7 +442,7 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
   }
   fit_log <- .bayes_fit_log(search$ids)
   proxy <- .bayes_proxy_workflow(data, outcome, event_level, classification, candidate_plan,
-    counter, search$ids, fit_log)
+    counter, search$ids, fit_log, plan$weight_column)
   params <- dials::finalize(search$param_info, data)
   initial_grid <- withr::with_seed(control$seed, dials::grid_space_filling(params, size = search$initial))
   budget <- .grid_budget(list(grid = initial_grid), plans, candidate_plan, classes = levels(data[[outcome]]))
@@ -439,10 +472,9 @@ fit_vennabers_proxy <- function(x, y, outcome, parameters, ...) {
     stop("Bayes needs at least ", required, " complete initial ", label,
          " candidates; found 0.", call. = FALSE)
   }
-  notes <- .bayes_notes(initial, "initial")
+  notes <- .native_notes(initial, "initial")
   if (length(scored$eligible) < required) {
-    # As in Grid: excluded candidates and native notes explain the shortfall.
-    reasons <- unique(c(stats::na.omit(scored$candidates$reason), notes$note))
+    reasons <- unique(.shortfall_reasons(scored$candidates, notes, weights))
     stop("Bayes needs at least ", required, " complete initial ", label, " candidates; found ",
          length(scored$eligible), if (length(reasons)) paste0(": ", paste(reasons, collapse = " | ")) else ".",
          call. = FALSE)

@@ -81,7 +81,7 @@ testthat::test_that("binary ensembles average complete pairs before the unchange
     rsample::manual_rset(lapply(held, function(p) rsample::make_splits(
       list(analysis = setdiff(seq_len(n), p), assessment = p), data)), c("small", "medium", "large"))
   }
-  for (method in c("inductive", "cross")) for (kind in c("tailor_logistic", "probability", "glm_link")) {
+  for (method in c("inductive", "cross")) for (kind in c("tailor_logistic", "probability", "glm_link", "probability_logit")) {
     post <- list(method = if (kind == "tailor_logistic") kind else "sigmoid", strategy = "ensemble", splits = inner)
     if (kind != "tailor_logistic") post$sigmoid_input <- kind
     fit <- generics::fit(calibrated_workflow(base, "truth", method = method, seed = 24, postprocessing = post), d)
@@ -130,7 +130,7 @@ testthat::test_that("ensemble details preserve every pair and support both event
   d <- data.frame(x = sin(1:160), truth = factor(rep(c("a", "b", "b", "a"), 40)))
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
-  for (kind in c("tailor_logistic", "probability", "glm_link")) for (method in c("inductive", "cross"))
+  for (kind in c("tailor_logistic", "probability", "glm_link", "probability_logit")) for (method in c("inductive", "cross"))
     for (event in c("first", "second")) for (precision in list(NULL, 2L)) {
     post <- list(method = if (kind == "tailor_logistic") kind else "sigmoid", strategy = "ensemble", v = 3L)
     if (kind != "tailor_logistic") post$sigmoid_input <- kind

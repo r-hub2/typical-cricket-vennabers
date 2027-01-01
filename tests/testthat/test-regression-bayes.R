@@ -34,9 +34,10 @@ testthat::test_that("regression Bayes selects moderation and preserves its fitte
   on.exit(unlink(saved), add = TRUE)
   saveRDS(list(fitted = fitted, data = data, prediction = predict(fitted, data)), saved)
   run_vennabers_process(c(
+    "loadNamespace('workflows')",
     paste0("saved <- readRDS(", deparse(saved), ")"),
-    'trace("tune_bayes", where = asNamespace("tune"), tracer = quote(stop("Unexpected search")), print = FALSE)',
-    'trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected fit")), print = FALSE)',
+    "block_calls(c(workflows = 'fit.workflow', vennabers = '.venn_abers_regression',",
+    "  rsample = 'initial_split', rsample = 'vfold_cv', tune = 'tune_bayes'))",
     'stopifnot(identical(predict(saved$fitted, saved$data), saved$prediction))'
   ))
 })

@@ -1,9 +1,5 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-error <- function(expr, pattern) {
-  result <- tryCatch({force(expr); NULL}, error = identity)
-  stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
-}
 one_hot <- function(classes, index) {
   result <- matrix(0, length(index), length(classes), dimnames = list(NULL, classes))
   result[cbind(seq_along(index), index)] <- 1
@@ -67,15 +63,15 @@ assert_conditions(identical(missing, expected), identical(dim(logical_missing), 
                   identical(ordered, one_hot(c("low", "mid", "high"), c(3L, 1L))))
 
 # Anything other than an existing class decision is rejected.
-error(venn_abers_one_hot(factor(character())), "at least one level")
-error(venn_abers_one_hot(p), "`x` must be a factor")
-error(venn_abers_one_hot(probability), "`x` must be a factor")
-error(venn_abers_one_hot(c("cat", "dog")), "`x` must be a factor")
-error(venn_abers_one_hot(matrix(TRUE, 2, 2)), "`x` must be a factor")
-error(venn_abers_one_hot(list(factor("cat"))), "`x` must be a factor")
-error(venn_abers_one_hot(NULL), "`x` must be a factor")
-error(venn_abers_one_hot(data.frame(.pred_cat = .4, .pred_dog = .6)), "`x` must contain a factor `.pred_class` column.")
-error(venn_abers_one_hot(data.frame(.pred_class = "cat")), "`x` must contain a factor `.pred_class` column.")
+expect_error_text(venn_abers_one_hot(factor(character())), "at least one level")
+expect_error_text(venn_abers_one_hot(p), "`x` must be a factor")
+expect_error_text(venn_abers_one_hot(probability), "`x` must be a factor")
+expect_error_text(venn_abers_one_hot(c("cat", "dog")), "`x` must be a factor")
+expect_error_text(venn_abers_one_hot(matrix(TRUE, 2, 2)), "`x` must be a factor")
+expect_error_text(venn_abers_one_hot(list(factor("cat"))), "`x` must be a factor")
+expect_error_text(venn_abers_one_hot(NULL), "`x` must be a factor")
+expect_error_text(venn_abers_one_hot(data.frame(.pred_cat = .4, .pred_dog = .6)), "`x` must contain a factor `.pred_class` column.")
+expect_error_text(venn_abers_one_hot(data.frame(.pred_class = "cat")), "`x` must contain a factor `.pred_class` column.")
 
   testthat::expect_true(TRUE)
 })

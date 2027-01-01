@@ -230,6 +230,66 @@ returned predictor fits only on F. Final assessment outcomes do not enter
 either role. `last_fit()` is for a trainable specification, not a frozen
 predictor from `calibrate_workflow()`.
 
+## Workflow sets and racing
+
+A calibrated workflow can be a member of a set from workflowsets, with or
+without case weights. Add it with `as_workflow_set()`, because it is already a
+complete workflow. It offers no tuning parameters to tune, since its own
+searches run inside `fit()`. In a set, every `workflow_map()` function
+therefore resamples it, also a race from finetune. On its own it cannot be
+raced: finetune stops with an unclear error, as for any workflow without tuning
+parameters.
+
+For the same reason there is nothing to finalize: `tune::finalize_workflow()`
+returns a calibrated workflow unchanged. `tune::fit_best()` gives the same fit as
+`fit()` on the same rows; it needs results from
+`control_resamples(save_workflow = TRUE)`. `workflowsets::fit_best()` of
+workflowsets 1.1.1 also needs `library(tune)`, with every workflow set.
+
+To race the parameters of the model, race the base workflow and calibrate the
+winner. workflowsets and finetune are not vennabers dependencies, so this chunk
+is not run:
+
+```{r racing, eval=FALSE}
+race_folds <- rsample::vfold_cv(development, v = 5, strata = truth)
+log_loss_only <- yardstick::metric_set(yardstick::mn_log_loss)
+raced <- finetune::tune_race_anova(base, race_folds,
+  grid = data.frame(degree = 1:3), metrics = log_loss_only)
+winner <- tune::finalize_workflow(base,
+  tune::select_best(raced, metric = "mn_log_loss"))
+
+compared <- workflowsets::as_workflow_set(
+  inductive = calibrated_workflow(winner, "truth", seed = 1),
+  cross = calibrated_workflow(winner, "truth", method = "cross", seed = 1)) |>
+  workflowsets::workflow_map("fit_resamples", resamples = race_folds,
+                             metrics = log_loss_only)
+workflowsets::rank_results(compared) # here "inductive" is first
+chosen <- workflowsets::extract_workflow(compared, "inductive") |>
+  generics::fit(development)
+```
+
+The race has used the rows of `development` to choose the model, so assess the
+final fit on other rows. With case weights, take them off the winner with
+`workflows::remove_case_weights()` and add them to the calibrated workflow.
+
+A workflow with `adjust_venn_abers_probability()` or
+`adjust_venn_abers_numeric()` in its tailor can be raced directly: the step is
+learned again for every candidate, on rows that tune holds back. These are few: with
+ten folds, about 9% of the data. Two limits come from tune and parsnip, not from
+these steps:
+
+- `tune::fit_best()` stops for every tailor with a calibration, because it has no
+  argument for the calibration set. Use `tune::finalize_workflow()`, then
+  `fit()` with `data_calibration`, or `tune::last_fit()`.
+- With xgboost 3 and parsnip up to at least 1.7.0, a search over
+  `trees = tune()` scores most candidates with one tree more than they name,
+  because `parsnip::multi_predict()` does. This matters most for small numbers of
+  trees. Searches over other parameters are not affected.
+
+These combinations were tested with workflowsets 1.1.1, finetune 1.3.0 and
+xgboost 3.2.1. stacks was not tested, neither with calibrated workflows nor with
+the tailor steps.
+
 ## Extending the same pattern
 
 For **regression**, use `m = tune::tune("moderation")` with a positive-integer

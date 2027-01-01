@@ -30,11 +30,6 @@ testthat::test_that("shared Tailor holdouts preserve public workflows and multic
         parsnip::multinom_reg(penalty = .1) |> parsnip::set_engine("nnet", trace = FALSE))
     method <- if (k == 2L) "logistic" else "multinomial"
     post <- list(method = paste0("tailor_", method), strategy = "holdout", prop = .3)
-    probability <- function(model, data) {
-      p <- as.matrix(predict(model, data, type = "prob")[paste0(".pred_", classes)])
-      colnames(p) <- classes
-      p
-    }
     for (va in c("inductive", "cross")) for (classification in c("ovo", "ovr")) for (precision in list(NULL, 0L, 2L)) {
       fit <- generics::fit(calibrated_workflow(base, "truth", method = va, classification = classification,
         precision = precision, seed = 24, postprocessing = post), d)
@@ -47,12 +42,12 @@ testthat::test_that("shared Tailor holdouts preserve public workflows and multic
         ref <- generics::fit(workflows::add_tailor(base, tailor::tailor() |>
           tailor::adjust_probability_calibration(method = method, smooth = FALSE)),
           d[plan$B, ], data_calibration = d[plan$P, ])
-        held[[id]] <- probability(ref, d[plan$C, ])
-        new[[id]] <- probability(ref, d)
+        held[[id]] <- probability_matrix(ref, d[plan$C, ], classes)
+        new[[id]] <- probability_matrix(ref, d, classes)
         truth[[id]] <- d$truth[plan$C]
         ids[[id]] <- rep(id, length(plan$C))
         testthat::expect_lte(max(abs(held[[id]] - state$calibration[[id]]$probability)), 1e-10)
-        testthat::expect_lte(max(abs(new[[id]] - probability(state$models[[id]], d))), 1e-10)
+        testthat::expect_lte(max(abs(new[[id]] - probability_matrix(state$models[[id]], d, classes))), 1e-10)
         testthat::expect_identical(plan$method, post$method)
         testthat::expect_identical(plan$rank, k)
         testthat::expect_setequal(c(plan$B, plan$P), plan$Q)

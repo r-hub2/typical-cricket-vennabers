@@ -8,7 +8,7 @@
     (is.null(tuning$calibration) || identical(tuning$calibration$method, "grid"))
 }
 
-.assess_pairwise_joint <- function(data, workflow, outcome, parameters, counter) {
+.assess_pairwise_joint <- function(data, workflow, outcome, parameters, counter, weights = NULL) {
   settings <- parameters$requested
   search <- list(grid = data.frame(pairwise = 1L), candidate_ids = "joint_0001",
     ids = c(pairwise = "pairwise"), resamples = settings$tuning$joint_resamples,
@@ -17,13 +17,13 @@
   result <- .grid_select(search, data, outcome, settings$event_level, settings$classification,
     function(values) {
       .calibrated_candidate(workflow, settings, parameters$schema, counter)
-    }, "joint", counter)
+    }, "joint", counter, weights)
   result$diagnostics$pair_ids <- paste0("pair_", seq_len(choose(nlevels(data[[outcome]]), 2L)))
   result$diagnostics$seed <- settings$seed
-  list(data = data, settings = settings, diagnostics = result$diagnostics)
+  list(data = data, weights = weights, settings = settings, diagnostics = result$diagnostics)
 }
 
-.choose_pairwise_joint <- function(data, workflow, outcome, parameters, counter) {
+.choose_pairwise_joint <- function(data, workflow, outcome, parameters, counter, weights = NULL) {
   settings <- parameters$requested
   config <- settings$tuning
   roles <- NULL
@@ -93,7 +93,7 @@
   cache$seed <- if (is.null(settings$seed)) sample.int(.Machine$integer.max, 1L) else settings$seed
   cache$reused <- 0L
   # Native results retain the candidate closure; release temporary models on exit.
-  on.exit({ cache$data <- cache$entries <- cache$plans <- NULL }, add = TRUE)
+  on.exit({ cache$rows <- cache$entries <- cache$plans <- NULL }, add = TRUE)
   result <- .grid_select(search, selection, outcome, settings$event_level, settings$classification,
     function(values) {
       nested <- settings
@@ -105,7 +105,7 @@
       candidate$tuning_plan$pair_cache <- cache
       candidate$tuning_plan$pair_indices <- values
       candidate
-    }, "joint", counter)
+    }, "joint", counter, if (is.null(roles)) weights else weights[roles$assessment])
   result$diagnostics$budget$reused_base_fits <- cache$reused
   values <- result$values
   if (!is.null(calibration)) {
@@ -124,21 +124,26 @@
     result$diagnostics$final_rows <- roles$analysis
   }
   list(data = if (is.null(roles)) data else data[roles$analysis, , drop = FALSE],
+       weights = if (is.null(roles)) weights else weights[roles$analysis],
        settings = settings, pairs = selected_pairs, pair_grid_id = result$diagnostics$chosen,
        diagnostics = result$diagnostics)
 }
 
-# The native grid runs serially by resample. Retain only the active data's pair
-# fits; they read no calibration settings, so every candidate calibrates and
-# couples its own. Cached models memoise their last prediction, which the
-# candidates sharing them repeat on the same assessment rows.
+# The native grid runs serially by resample. Retain only the pair fits of the
+# active rows, which are the data and the weights of every pair: two resamples can
+# hold equal data with different weights. The fits read no calibration settings,
+# so every candidate calibrates and couples its own. Cached models memoise their
+# last prediction, which the candidates sharing them repeat on the same assessment
+# rows.
 .fit_pairwise_grid_domains <- function(data, domains, task, settings, tuning_plan) {
   cache <- tuning_plan$pair_cache
-  if (!identical(cache$data, data)) {
+  rows <- list(data = data, weights = lapply(domains, `[[`, "weights"))
+  if (!identical(cache$rows, rows)) {
     cache$entries <- new.env(parent = emptyenv())
     cache$plans <- withr::with_seed(cache$seed,
       lapply(domains, function(domain) .plan_component(domain, task, settings)))
-    cache$data <- data
+    # Set last, so that a failed plan leaves no key for the plans before it.
+    cache$rows <- rows
   }
   get_fit <- function(domain, role, fit) {
     index <- tuning_plan$pair_indices[[paste0("..", domain$pair_id, "_", role)]]

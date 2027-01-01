@@ -4,7 +4,7 @@
   .validate_choice(post$method, c("tailor_logistic", "tailor_multinomial", "tailor_linear", "sigmoid", "isotonic_numeric"), "postprocessing$method")
   .validate_choice(post$strategy, c("holdout", "ensemble"), "postprocessing$strategy")
   if (post$method == "sigmoid") {
-    .validate_choice(post$sigmoid_input, c("probability", "glm_link"), "postprocessing$sigmoid_input")
+    .validate_choice(post$sigmoid_input, c("probability", "glm_link", "probability_logit"), "postprocessing$sigmoid_input")
   } else if ("sigmoid_input" %in% names(post)) {
     stop("`postprocessing$sigmoid_input` requires sigmoid.", call. = FALSE)
   }
@@ -68,7 +68,7 @@
           rlang::inject(rsample::initial_split(local, prop = 1 - post$prop, strata = !!outcome, pool = 0))
       }
       bindings <- if (inherits(plan, "rset")) plan$splits else list(plan)
-      for (split in bindings) if (inherits(split, "rsplit") && !identical(names(split$data), names(local))) {
+      for (split in bindings) if (inherits(split, "rsplit") && !identical(names(.split_data(split)), names(local))) {
         stop("Split data binding columns and their order must match local Q.", call. = FALSE)
       }
       positions <- if (ensemble) .cross_splits(plan, local) else list(Holdout1 = .inductive_split(plan, local))
@@ -80,6 +80,7 @@
           label <- if (role == "analysis") "B" else "P"
           .validate_role_classes(local[[domain$outcome]][rows], label, domain$classes)
         }
+        .require_weighted_rows(Q[pair$analysis], paste0("B (", length(pair$analysis), " rows)"), domain)
         .validate_P_size(length(pair$assessment), post$method, k)
         pairs[[inner_id]] <- list(Q = Q, B = Q[pair$analysis], P = Q[pair$assessment],
           analysis = pair$analysis, assessment = pair$assessment)
@@ -151,7 +152,8 @@
     # One draw per B gives each search its own stream: data-dependent draws of
     # another B's search (which may contain this P) cannot shift this one.
     search_seed <- if (!is.null(tuning_plan$model)) sample.int(.Machine$integer.max, 1L)
-    choose <- function() .choose_model(workflow, data[plan$B, , drop = FALSE], domain, settings, tuning_plan, role, id)
+    choose <- function() .choose_model(workflow, data[plan$B, , drop = FALSE], domain, settings, tuning_plan, role, id,
+                                       weights = domain$weights[plan$B])
     selected <- if (is.null(search_seed)) choose() else withr::with_seed(search_seed, choose())
     workflow <- selected$workflow
     if (!is.null(selected$diagnostics)) {
@@ -160,7 +162,7 @@
     }
     if (!is.null(tuning_plan$counter)) tuning_plan$counter$n <- tuning_plan$counter$n + 1L
     if (method == "isotonic_numeric") {
-      base <- generics::fit(workflow, data[plan$B, , drop = FALSE])
+      base <- .fit_base_model(workflow, data[plan$B, , drop = FALSE], NULL, domain$weights[plan$B])
       prediction <- .base_numeric(base, data[plan$P, , drop = FALSE], context)
       usable <- .usable_P(prediction, data[plan$P, , drop = FALSE], domain, "isotonic_numeric")
       prediction <- prediction[usable]
@@ -174,7 +176,7 @@
       result <- .fit_sigmoid_workflow(workflow, data, plan, domain, settings$postprocessing$sigmoid_input, context)
     } else {
       result <- .fit_tailor_workflow(workflow, data[plan$B, , drop = FALSE],
-        data[plan$P, , drop = FALSE], domain, method, context)
+        data[plan$P, , drop = FALSE], domain, method, context, domain$weights[plan$B])
     }
     result
   }, warning = function(w) {

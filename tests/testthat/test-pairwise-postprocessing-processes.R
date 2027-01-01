@@ -25,12 +25,8 @@ testthat::test_that("pairwise postprocessing supports native evaluation and fres
   saveRDS(records, saved)
   run_vennabers_process(c(
     "loadNamespace('workflows')",
-    "guard <- function(...) stop('Unexpected learning')",
-    "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
-    "registerS3method('fit', 'tailor', guard, envir=asNamespace('generics'))",
-    "trace('prep.recipe', where=asNamespace('recipes'), tracer=quote(stop('Unexpected learning')), print=FALSE)",
-    "trace('optim', where=asNamespace('stats'), tracer=quote(stop('Unexpected learning')), print=FALSE)",
-    "trace('glm.fit', where=asNamespace('stats'), tracer=quote(stop('Unexpected learning')), print=FALSE)",
+    "block_calls(c(workflows = 'fit.workflow', recipes = 'prep.recipe', tailor = 'fit.tailor', stats = 'optim', stats = 'glm.fit',",
+    "  vennabers = 'venn_abers', rsample = 'initial_split', rsample = 'vfold_cv'))",
     paste0("snapshot <- ", paste(deparse(snapshot), collapse = "\n")),
     paste0("records <- readRDS(", deparse(saved), ")"),
     "for (r in records) stopifnot(identical(r$expected, snapshot(r$fit, r$new, r$schema)))"

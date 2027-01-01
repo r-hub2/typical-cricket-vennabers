@@ -24,48 +24,10 @@ record_postprocessing_fits <- function(env = parent.frame()) {
   audit
 }
 
-grid_binary_data <- function(n = 240L) {
-  withr::with_seed(11, {
-    x <- rnorm(n, sd = 1.5)
-    truth <- factor(ifelse(stats::runif(n) < stats::plogis(x - .4 * x^2 + .5), "yes", "no"), levels = c("no", "yes"))
-    data.frame(row_id = seq_len(n), x = x, truth = truth)
-  })
-}
-
-grid_tuned_base <- function(data, engine = parsnip::logistic_reg(engine = "glm")) {
-  recipe <- recipes::recipe(truth ~ ., data = data) |>
-    recipes::update_role(row_id, new_role = "id") |>
-    recipes::step_poly(x, degree = tune::tune("degree"))
-  workflows::workflow() |> workflows::add_recipe(recipe) |> workflows::add_model(engine)
-}
-
-# Positional plans keep every role fixed when target values are mutated.
-positional_va <- function(data) {
-  n <- nrow(data)
-  rsample::make_splits(list(analysis = seq_len(n - n %/% 4L), assessment = seq.int(n - n %/% 4L + 1L, n)), data)
-}
-positional_holdout <- function(data) {
-  n <- nrow(data)
-  rsample::make_splits(list(analysis = seq_len(n - n %/% 3L), assessment = seq.int(n - n %/% 3L + 1L, n)), data)
-}
-positional_ensemble <- function(data) {
-  n <- nrow(data)
-  half <- list(seq_len(n %/% 2L), seq.int(n %/% 2L + 1L, n))
-  rsample::manual_rset(lapply(half, function(P)
-    rsample::make_splits(list(analysis = setdiff(seq_len(n), P), assessment = P), data)), c("first", "second"))
-}
-unstratified_selection <- function(d) rsample::vfold_cv(d, v = 2)
-stratified_selection <- function(d) rsample::vfold_cv(d, v = 2, strata = truth, pool = 0)
-
-flip_truth <- function(data, rows) {
-  data$truth[rows] <- ifelse(data$truth[rows] == "yes", "no", "yes")
-  data
-}
-
 testthat::test_that("local grid search stays inside B, leaves P and C out and keeps nested candidates fixed", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- grid_binary_data()
-  base <- grid_tuned_base(d)
+  d <- polynomial_binary_data(240L)
+  base <- polynomial_tuned_base(d)
   post <- list(method = "tailor_logistic", strategy = "holdout", splits = positional_holdout)
   for (strategy in c("two_stage", "joint")) {
     config <- list(strategy = strategy, model = list(method = "grid",
@@ -128,8 +90,8 @@ testthat::test_that("local grid search stays inside B, leaves P and C out and ke
 
 testthat::test_that("every inner B, including each F pair, runs its own search", {
   skip_if_no_integration("tune")
-  d <- grid_binary_data()
-  base <- grid_tuned_base(d)
+  d <- polynomial_binary_data(240L)
+  base <- polynomial_tuned_base(d)
   post <- list(method = "sigmoid", sigmoid_input = "probability", strategy = "ensemble", splits = positional_ensemble)
   config <- list(strategy = "two_stage", model = list(method = "grid",
     grid = data.frame(degree = c(1L, 2L)), resamples = unstratified_selection))
@@ -167,8 +129,8 @@ testthat::test_that("every inner B, including each F pair, runs its own search",
 
 testthat::test_that("postprocessing grid covers Cross, full and both strategies with complete cost records", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- grid_binary_data(400L)
-  base <- grid_tuned_base(d)
+  d <- polynomial_binary_data(400L)
+  base <- polynomial_tuned_base(d)
   expected <- c(two_stage.holdout.matched = 10L, two_stage.holdout.full = 15L,
     two_stage.ensemble.matched = 20L, two_stage.ensemble.full = 30L,
     joint.holdout.matched = 18L, joint.holdout.full = 39L)
@@ -211,7 +173,7 @@ grid_multiclass_data <- function(n = 360L, k = 3L) {
 testthat::test_that("pairwise joint grid with postprocessing selects in every local pair B", {
   skip_if_no_integration("tune", "tailor", "probably")
   d <- grid_multiclass_data(900L)[c("row_id", "x", "truth")]
-  base <- grid_tuned_base(d)
+  base <- polynomial_tuned_base(d)
   post <- list(method = "tailor_logistic", strategy = "ensemble", v = 2)
   model <- list(method = "grid", grid = data.frame(degree = c(1L, 2L)), resamples = stratified_selection)
   args <- list(base, "truth", classification = "ovo", model_training = "pairwise",
@@ -255,7 +217,7 @@ testthat::test_that("pairwise joint grid with postprocessing selects in every lo
 testthat::test_that("shared multiclass calibration grid keeps S out of every final B and P", {
   skip_if_no_integration("tune", "tailor", "probably", "nnet")
   d <- grid_multiclass_data(2400L)
-  base <- grid_tuned_base(d, parsnip::multinom_reg(penalty = .1) |> parsnip::set_engine("nnet", trace = FALSE, maxit = 1000))
+  base <- polynomial_tuned_base(d, parsnip::multinom_reg(penalty = .1) |> parsnip::set_engine("nnet", trace = FALSE, maxit = 1000))
   for (strategy in c("joint", "two_stage")) {
     config <- list(strategy = strategy, selection_prop = .5,
       model = list(method = "grid", grid = data.frame(degree = c(1L, 2L)), resamples = stratified_selection),
@@ -290,7 +252,7 @@ testthat::test_that("regression grids choose inside B for isotonic and linear Ta
     x <- rnorm(240)
     data.frame(row_id = seq_len(240), x = x, truth = 3 + x - .5 * x^2 + rnorm(240, sd = .5))
   })
-  base <- grid_tuned_base(d, parsnip::linear_reg(engine = "lm"))
+  base <- polynomial_tuned_base(d, parsnip::linear_reg(engine = "lm"))
   for (method in c("isotonic_numeric", "tailor_linear")) for (strategy in c("two_stage", "joint")) {
     config <- list(strategy = strategy, model = list(method = "grid",
       grid = data.frame(degree = c(1L, 2L)), resamples = unstratified_selection))
@@ -316,8 +278,8 @@ testthat::test_that("regression grids choose inside B for isotonic and linear Ta
 
 testthat::test_that("tuned postprocessing validates static plans and has no final fallback", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- grid_binary_data()
-  base <- grid_tuned_base(d)
+  d <- polynomial_binary_data(240L)
+  base <- polynomial_tuned_base(d)
   model <- list(method = "grid", grid = data.frame(degree = c(1L, 2L)), resamples = unstratified_selection)
   static <- list(method = "tailor_logistic", strategy = "holdout",
     splits = rsample::initial_split(d[seq_len(180), ], prop = .7))
@@ -351,8 +313,8 @@ testthat::test_that("tuned postprocessing validates static plans and has no fina
 
 testthat::test_that("each B search has its own RNG stream, so another B's data cannot shift it", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- grid_binary_data(360L)
-  base <- grid_tuned_base(d)
+  d <- polynomial_binary_data(360L)
+  base <- polynomial_tuned_base(d)
   # Three positional VA folds: P of Fold3 (end of the second block) lies in B of Fold1.
   va <- function(data) {
     blocks <- split(seq_len(nrow(data)), rep(1:3, each = nrow(data) / 3))
@@ -379,7 +341,7 @@ testthat::test_that("each B search has its own RNG stream, so another B's data c
 testthat::test_that("pairwise joint calibration selection and GLM-link Sigmoid work with local searches", {
   skip_if_no_integration("tune", "tailor", "probably")
   d <- grid_multiclass_data(1200L)[c("row_id", "x", "truth")]
-  base <- grid_tuned_base(d)
+  base <- polynomial_tuned_base(d)
   config <- list(strategy = "joint", selection_prop = .5,
     model = list(method = "grid", grid = data.frame(degree = c(1L, 2L)), resamples = stratified_selection),
     calibration = list(method = "grid", grid = data.frame(va_loss = c("log", "brier")), resamples = stratified_selection))

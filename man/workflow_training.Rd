@@ -67,8 +67,9 @@ own warnings are passed on, such as glm's "algorithm did not converge"; nnet
 engines (\code{parsnip::mlp()}, \code{parsnip::multinom_reg()}) stop at
 \code{maxit} or \code{epochs} without a warning. Raise these settings in the
 model specification if convergence matters for the base model. Validation of engine-specific values stays with the
-engine. No support is promised for observation weights, offsets or an external
-\code{eval_set}. Not run, because xgboost is not a vennabers dependency:
+engine. No support is promised for offsets or an external \code{eval_set}. Case
+weights are declared on the calibrated workflow; see \sQuote{Case weights} in
+\code{\link{calibrated_workflow}}. Not run, because xgboost is not a vennabers dependency:
 \preformatted{spec <- parsnip::boost_tree(mode = "classification",
   trees = 100L, stop_iter = 10L) |>
   parsnip::set_engine("xgboost", validation = 0.2)

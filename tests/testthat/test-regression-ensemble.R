@@ -15,11 +15,6 @@ testthat::test_that("numeric ensembles feed mean complete pair predictions into 
   testthat::expect_equal(predict(fit, d["x"])$.pred, predict(core, averaged)$prediction, tolerance = 1e-10)
 })
 
-ensemble_regression_data <- function() data.frame(x = sin(1:96), z = cos((1:96) / 4),
-  truth = 10 + 3 * sin(1:96) + cos(1:96) + sin((1:96) / 4))
-ensemble_regression_base <- function(d) workflows::workflow() |>
-  workflows::add_recipe(recipes::recipe(truth ~ ., d) |> recipes::step_normalize(recipes::all_numeric_predictors())) |>
-  workflows::add_model(parsnip::linear_reg(engine = "lm"))
 ensemble_regression_plan <- function(data) {
   n <- nrow(data)
   # Pure local plan: different Q sizes give J=2 or J=3, with unequal P sizes.
@@ -30,14 +25,9 @@ ensemble_regression_plan <- function(data) {
 
 testthat::test_that("IVAR and CVAR average numeric pair outputs before VA across scales and moderation", {
   skip_if_no_integration("tailor", "probably")
-  close <- function(actual, expected, s) {
-    testthat::expect_identical(dim(actual), dim(expected))
-    testthat::expect_true(all(is.finite(actual)) && all(is.finite(expected)))
-    testthat::expect_true(all(abs(actual - expected) <= 1e-10 * s + 1e-10 * abs(expected)))
-  }
   for (s in c(1e-9, 1, 1e9)) for (method in c("inductive", "cross")) for (post_method in c("tailor_linear", "isotonic_numeric")) {
-    d <- ensemble_regression_data(); d$truth <- d$truth * s
-    base <- ensemble_regression_base(d)
+    d <- sine_regression_data(); d$truth <- d$truth * s
+    base <- sine_regression_base(d)
     held_rows <- list(1:16, 17:48, 49:96)
     splits <- lapply(held_rows, function(C) rsample::make_splits(list(analysis = setdiff(1:96, C), assessment = C), d))
     va <- if (method == "cross") rsample::manual_rset(splits, c("one", "two", "three")) else splits[[1L]]
@@ -84,15 +74,15 @@ testthat::test_that("IVAR and CVAR average numeric pair outputs before VA across
           actual <- predict(ensemble$models[[j]], d, type = "numeric")$.pred
           if (post_method == "isotonic_numeric") testthat::expect_true(all(
             abs(actual - predictions[[j]]) <= 1e-10 + 1e-10 * abs(predictions[[j]])))
-          close(actual, predictions[[j]], s)
+          expect_close(actual, predictions[[j]], s)
         }
         held[[id]] <- rowMeans(do.call(cbind, calibration))
         new[[id]] <- rowMeans(do.call(cbind, predictions))
         sizes <- vapply(plans, `[[`, 1L, "P_size")
         weighted <- drop(do.call(cbind, predictions) %*% (sizes / sum(sizes)))
         testthat::expect_gt(max(abs(new[[id]] - weighted)) / s, 1e-5)
-        close(predict(ensemble, d)$.pred, new[[id]], s)
-        close(state$calibration[[id]]$prediction, held[[id]], s)
+        expect_close(predict(ensemble, d)$.pred, new[[id]], s)
+        expect_close(state$calibration[[id]]$prediction, held[[id]], s)
         truth[[id]] <- d$truth[plans[[1]]$C]; ids[[id]] <- rep(id, length(truth[[id]]))
       }
       if (method == "cross") testthat::expect_identical(lengths(lapply(state$postprocessing, `[[`, "inner_folds")), c(one = 3L, two = 3L, three = 2L))
@@ -112,16 +102,16 @@ testthat::test_that("IVAR and CVAR average numeric pair outputs before VA across
           identical, logical(1), vapply(plans, `[[`, 1L, size))))
       }
       if (method == "cross") {
-        close(actual$prediction$.pred, expected$prediction$prediction, s)
-        for (column in c("lower", "upper")) close(actual$aggregate[[column]], expected$prediction[[column]], s)
+        expect_close(actual$prediction$.pred, expected$prediction$prediction, s)
+        for (column in c("lower", "upper")) expect_close(actual$aggregate[[column]], expected$prediction[[column]], s)
         for (id in names(expected$folds)) for (column in c("prediction", "lower", "upper"))
-          close(actual$details[actual$details$fold == id, column][[1L]], expected$folds[[id]][[column]], s)
-      } else close(as.matrix(actual$details[c("prediction", "lower", "upper")]), as.matrix(expected), s)
+          expect_close(actual$details[actual$details$fold == id, column][[1L]], expected$folds[[id]][[column]], s)
+      } else expect_close(as.matrix(actual$details[c("prediction", "lower", "upper")]), as.matrix(expected), s)
       for (n in 0:1) {
         small <- venn_abers_details(fit, d[seq_len(n), c("x", "z")])
         testthat::expect_identical(names(small$details), names(actual$details))
         testthat::expect_identical(nrow(small$prediction), n)
-        if (n) close(small$prediction$.pred, actual$prediction$.pred[1L], s)
+        if (n) expect_close(small$prediction$.pred, actual$prediction$.pred[1L], s)
       }
     }
   }
@@ -129,7 +119,7 @@ testthat::test_that("IVAR and CVAR average numeric pair outputs before VA across
 
 testthat::test_that("numeric ensembles count complete fits and predictions without relearning", {
   skip_if_no_integration("tailor", "probably")
-  d <- ensemble_regression_data(); base <- ensemble_regression_base(d)
+  d <- sine_regression_data(); base <- sine_regression_base(d)
   fit_method <- getS3method("fit", "workflow", envir = asNamespace("generics"))
   predict_method <- getS3method("predict", "workflow", envir = asNamespace("stats"))
   tailor_method <- getS3method("predict", "tailor", envir = asNamespace("stats"))
@@ -247,7 +237,7 @@ testthat::test_that("each numeric pair retains method-specific size and rank rul
 
 testthat::test_that("numeric ensembles reject invalid local plans before learning and abort failed pairs", {
   skip_if_no_integration("tailor", "probably")
-  d <- ensemble_regression_data(); base <- ensemble_regression_base(d)
+  d <- sine_regression_data(); base <- sine_regression_base(d)
   va <- function(data) rsample::make_splits(list(analysis = 1:72, assessment = 73:96), data)
   post <- list(method = "tailor_linear", strategy = "ensemble", splits = ensemble_regression_plan)
   fit_method <- getS3method("fit", "workflow", envir = asNamespace("generics"))
@@ -336,7 +326,7 @@ testthat::test_that("numeric ensembles reject invalid local plans before learnin
 
 testthat::test_that("every numeric inner B P and C boundary excludes local held-out learning", {
   skip_if_no_integration("tailor", "probably")
-  d <- ensemble_regression_data(); base <- ensemble_regression_base(d)
+  d <- sine_regression_data(); base <- sine_regression_base(d)
   for (method in c("inductive", "cross")) for (post_method in c("tailor_linear", "isotonic_numeric")) {
     va <- function(data) {
       splits <- lapply(list(1:32, 33:64, 65:96), function(c)
@@ -376,7 +366,7 @@ testthat::test_that("every numeric inner B P and C boundary excludes local held-
 
 testthat::test_that("numeric local plans reproduce across call order and accept static matching data", {
   skip_if_no_integration("tailor", "probably")
-  d <- ensemble_regression_data(); base <- ensemble_regression_base(d)
+  d <- sine_regression_data(); base <- sine_regression_base(d)
   va <- function(data) rsample::make_splits(list(analysis = seq_len(nrow(data) - 16L),
     assessment = seq.int(nrow(data) - 15L, nrow(data))), data)
   for (method in c("tailor_linear", "isotonic_numeric")) {
@@ -398,8 +388,8 @@ testthat::test_that("numeric local plans reproduce across call order and accept 
 
 testthat::test_that("numeric ensemble means preserve finite extremes and cancellation", {
   skip_if_no_integration("tailor", "probably")
-  d <- ensemble_regression_data()
-  fit <- generics::fit(calibrated_workflow(ensemble_regression_base(d), "truth", seed = 42,
+  d <- sine_regression_data()
+  fit <- generics::fit(calibrated_workflow(sine_regression_base(d), "truth", seed = 42,
     postprocessing = list(method = "tailor_linear", strategy = "ensemble", v = 3L)), d)
   ensemble <- workflows::extract_fit_engine(fit)$models[[1]]
   # Isolate averaging with fixed outputs at the complete owned prediction seam.

@@ -73,6 +73,11 @@ Empty, missing or duplicate names, unknown columns or classes, missing predictor
 and damaged or incomplete schema mappings are errors. The schema is fixed across
 folds, prediction batches and processes; do not edit it after construction.
 
+A column of case weights is no part of the schema. Leave it out here and in
+\code{venn_abers_encode()}, add it to the encoded data afterwards, and name it with
+\code{workflows::add_case_weights()}; see \sQuote{Case weights} in
+\code{\link{calibrated_workflow}}.
+
 Build formulas, recipes, variable selections, and outer resamples explicitly on
 the encoded data. Use \code{schema$encoded_outcome} in the workflow constructor.
 Existing recipes are not rewritten. To retain prescribed outer memberships,

@@ -1,14 +1,5 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
-
-close <- function(actual, expected) stopifnot(identical(dim(actual), dim(expected)),
-  all(is.finite(actual)), all(abs(actual - expected) <= 1e-10))
-
-error <- function(expr, text) {
-  e <- tryCatch(suppressWarnings(force(expr)), error = identity)
-  stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
-}
 
 ordered <- function(data) {
   n <- nrow(data)
@@ -61,7 +52,7 @@ testthat::test_that("pairwise workflows couple independently fitted logistic pai
     cal <- venn_abers(held$truth == pair[2L], predict(binary, held, type = "prob")[[column]])
     expected <- predict(cal, predict(binary, new, type = "prob")[[column]])
     part <- d$details[d$details$pair_id == paste0("pair_", j), ]
-    close(as.matrix(part[c("lower", "upper", "probability")]), as.matrix(expected))
+    expect_close(as.matrix(part[c("lower", "upper", "probability")]), as.matrix(expected))
     q[, j] <- expected$probability
   }
   # Independent odds formulation of reciprocal OvO coupling.
@@ -73,7 +64,7 @@ testthat::test_that("pairwise workflows couple independently fitted logistic pai
     }, numeric(nrow(new)))
     1 / (1 + rowSums(odds))
   }, numeric(nrow(new)))
-  close(as.matrix(d$prediction), p / rowSums(p))
+  expect_close(as.matrix(d$prediction), p / rowSums(p))
   }
   testthat::expect_true(TRUE)
 })
@@ -104,7 +95,7 @@ testthat::test_that("pairwise workflows match independently computed pair compon
           identical(s$folds$Inductive1$assessment, as.integer(plans[[id]], data = "assessment")))
         x <- training$x
         x[is.na(x)] <- median(x, na.rm = TRUE)
-        close(engine$x$x, (x - mean(x)) / sd(x))
+        expect_close(engine$x$x, (x - mean(x)) / sd(x))
       }
       for (loss in c("log", "brier")) {
         before <- length(audit$fits)
@@ -125,11 +116,11 @@ testthat::test_that("pairwise workflows match independently computed pair compon
           cal <- venn_abers(held$truth == event, pcal, precision = precision)
           expected <- predict(cal, predict(binary, new, type = "prob")[[column]], loss = loss)
           part <- details$details[details$details$pair_id == names(locals)[j], ]
-          close(as.matrix(part[c("lower", "upper", "probability")]), as.matrix(expected))
-          close(state$pair_models[[j]]$calibration$Inductive1$probability, pcal)
+          expect_close(as.matrix(part[c("lower", "upper", "probability")]), as.matrix(expected))
+          expect_close(state$pair_models[[j]]$calibration$Inductive1$probability, pcal)
           q[, j] <- expected$probability
         }
-        close(as.matrix(details$prediction), couple(q, classes))
+        expect_close(as.matrix(details$prediction), couple_reference(q, classes))
         for (n in c(0L, 1L, nrow(new))) {
           input <- new[seq_len(n), , drop = FALSE]
           calls <- length(audit$predictions)
@@ -177,7 +168,7 @@ testthat::test_that("automatic and prepared pairwise plans agree and leave the R
     stopifnot(identical(venn_abers_details(automatic, new), venn_abers_details(explicit, new)))
     conflict <- prepared[[1L]]
     conflict$in_id <- rev(conflict$in_id)
-    error(local_calibration_splits(c(prepared, list(conflict)), names(data)),
+    expect_error_text(local_calibration_splits(c(prepared, list(conflict)), names(data)),
       "Conflicting prepared plans for identical local data in entries 1")
   }
   testthat::expect_true(TRUE)
@@ -210,7 +201,7 @@ testthat::test_that("malformed pairwise plans fail before the first model fit", 
       setNames(plans, rev(names(plans))), setNames(plans, rep("pair_1", length(plans))), unname(plans)) else list()
     # Swapped names are valid pair IDs, so the first pair's data binding catches them.
     for (i in seq_along(malformed)) {
-      error(generics::fit(calibrated_workflow(base, "truth", classification = "ovo",
+      expect_error_text(generics::fit(calibrated_workflow(base, "truth", classification = "ovo",
         model_training = "pairwise", splits = malformed[[i]]), data),
         if (i == 3L) "pair_1 Inductive1: Split data binding " else "Pair plans must be named uniquely by exactly the required pair IDs: ")
     }
@@ -232,7 +223,7 @@ testthat::test_that("malformed pairwise plans fail before the first model fit", 
         bad[[j]] <- rsample::make_splits(if (change == "cal_class") list(analysis = a, assessment = h) else
           list(analysis = h, assessment = a), locals[[j]])
       }
-      error(generics::fit(calibrated_workflow(base, "truth", classification = "ovo",
+      expect_error_text(generics::fit(calibrated_workflow(base, "truth", classification = "ovo",
         model_training = "pairwise", splits = bad), data),
         paste0("pair_", length(plans), " Inductive1: ", switch(change,
           values = , type = , levels = , order = "Split data binding ",
@@ -262,17 +253,17 @@ testthat::test_that("unsupported pairwise requests fail before the first model f
            "Pairwise `splits` must be a function of local pair data or a named list of pair plans."),
       list(list(classification = "ovo", splits = plans, strata = FALSE),
            "Explicit `splits` cannot be combined with `calibration_prop`, `v` or `strata`.")))) {
-      error(do.call(calibrated_workflow, c(list(base, "truth", model_training = "pairwise"), case[[1L]])), case[[2L]])
+      expect_error_text(do.call(calibrated_workflow, c(list(base, "truth", model_training = "pairwise"), case[[1L]])), case[[2L]])
     }
     regression <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
       workflows::add_model(parsnip::linear_reg(engine = "lm"))
-    error(calibrated_workflow(regression, "truth", classification = "ovo", model_training = "pairwise"),
+    expect_error_text(calibrated_workflow(regression, "truth", classification = "ovo", model_training = "pairwise"),
       "`model_training` requires classification = 'ovo' or 'ovr'.")
-    error(calibrated_workflow(state$pair_models[[1L]]$models$Inductive1, "truth", classification = "ovo", model_training = "pairwise"),
+    expect_error_text(calibrated_workflow(state$pair_models[[1L]]$models$Inductive1, "truth", classification = "ovo", model_training = "pairwise"),
       "`workflow` is already fitted.")
     placeholder <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
       workflows::add_model(parsnip::logistic_reg(penalty = tune::tune(), engine = "glm"))
-    error(calibrated_workflow(placeholder, "truth", classification = "ovo", model_training = "pairwise"),
+    expect_error_text(calibrated_workflow(placeholder, "truth", classification = "ovo", model_training = "pairwise"),
       "Resolve all tune() placeholders before calibration.")
     stopifnot(length(audit$fits) == before)
   }
@@ -293,11 +284,11 @@ testthat::test_that("swapped pair models and failed pair fits are rejected", {
       if (change == "classes") s$pair_models[[1L]]$class_levels <- s$pair_models[[2L]]$class_levels
       if (change == "model") s$pair_models[[1L]]$models <- s$pair_models[[2L]]$models
       bad$fit$fit$fit <- s
-      error(predict(bad, new, type = "prob"), "identity does not match the fitted mapping.")
+      expect_error_text(predict(bad, new, type = "prob"), "identity does not match the fitted mapping.")
     }
     for (bad in list(list(fail_size = length(plans[[1L]]$in_id)), list(bad = TRUE))) {
       broken <- workflows::update_model(base, do.call(parsnip::set_engine, c(list(spec, "reference"), bad)))
-      error(generics::fit(calibrated_workflow(broken, "truth", classification = "ovo",
+      expect_error_text(generics::fit(calibrated_workflow(broken, "truth", classification = "ovo",
         model_training = "pairwise", splits = plans), data), "pair_1 Inductive1 base workflow")
     }
   }
@@ -319,7 +310,6 @@ testthat::test_that("a two-class pairwise tie chooses the first class", {
 
 testthat::test_that("minimal and unequal calibration sets match independent pair components", {
   skip_if_no_integration("tune")
-  couple <- pairwise_reference()$couple
   # Minimal and unequal calibration sets on an imbalanced global domain.
   data <- data.frame(x = sin(1:24),
     truth = factor(rep(c("z", "a", "b"), c(6, 8, 10)), levels = c("z", "a", "b")))
@@ -353,11 +343,11 @@ testthat::test_that("minimal and unequal calibration sets match independent pair
           cal <- venn_abers(held$truth == component$event_class,
             predict(reference, held, type = "prob")[[column]], precision = precision)
           expected <- predict(cal, predict(reference, data, type = "prob")[[column]], loss = loss)
-          close(as.matrix(actual$details[actual$details$pair_id == component$pair_id,
+          expect_close(as.matrix(actual$details[actual$details$pair_id == component$pair_id,
             c("lower", "upper", "probability")]), as.matrix(expected))
           q[, j] <- expected$probability
         }
-        close(as.matrix(actual$prediction), couple(q, levels(data$truth)))
+        expect_close(as.matrix(actual$prediction), couple_reference(q, levels(data$truth)))
       }
     }
   }
@@ -396,7 +386,7 @@ testthat::test_that("outer pairwise fits learn from their analysis rows only", {
         state <- workflows::extract_fit_engine(fits[[i]])
         rows <- checked$predictions$id == outer$id[i] & checked$predictions$id2 == outer$id2[i]
         direct <- predict(fits[[i]], held, type = "prob")
-        close(as.matrix(checked$predictions[rows, names(direct)]), as.matrix(direct))
+        expect_close(as.matrix(checked$predictions[rows, names(direct)]), as.matrix(direct))
         for (id in names(locals)) {
           s <- state$pair_models[[id]]
           engine <- workflows::extract_fit_engine(s$models$Inductive1)
@@ -473,7 +463,7 @@ testthat::test_that("incomplete outer pairwise evaluations never pass the comple
       if (change == "metric") bad$.metrics[[1L]] <- bad$.metrics[[1L]][-1L, ]
       if (change == "repeat") bad$id2[1L] <- "wrong"
       if (change == "truth") bad$.predictions[[1L]]$truth[1L] <- NA
-      error(check(bad, outer, classification = "ovo"), outer_audit_rejection[[change]])
+      expect_error_text(check(bad, outer, classification = "ovo"), outer_audit_rejection[[change]])
     }
     partial <- rsample::manual_rset(list(holdout,
       rsample::make_splits(list(analysis = 1:80, assessment = 81:120), data)), c("First", "Second"))
@@ -484,7 +474,7 @@ testthat::test_that("incomplete outer pairwise evaluations never pass the comple
       bad_model <- calibrated_workflow(broken, "truth", classification = "ovo", model_training = "pairwise", splits = ordered)
       bad <- suppressWarnings(tune::fit_resamples(bad_model, partial, metrics = scoring, control = control))
       stopifnot(nrow(tune::collect_notes(bad)) == length(sizes))
-      error(check(bad, partial, classification = "ovo"), "nrow(notes) == 0L")
+      expect_error_text(check(bad, partial, classification = "ovo"), "nrow(notes) == 0L")
     }
     fail_metric <- yardstick::new_prob_metric(function(data, ...) stop("metric failed"), direction = "minimize")
     bad <- suppressWarnings(tune::fit_resamples(model, outer,
@@ -496,7 +486,7 @@ testthat::test_that("incomplete outer pairwise evaluations never pass the comple
     bad_model <- calibrated_workflow(base, "truth", classification = "ovo", model_training = "pairwise", splits = plans)
     bad <- suppressWarnings(tune::fit_resamples(bad_model, outer, metrics = scoring, control = control))
     stopifnot(nrow(tune::collect_notes(bad)) == nrow(outer))
-    error(check(bad, outer, classification = "ovo"), "nrow(notes) == 0L")
+    expect_error_text(check(bad, outer, classification = "ovo"), "nrow(notes) == 0L")
   }
   testthat::expect_true(TRUE)
 })

@@ -1,17 +1,7 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
 
 # Fixed before comparison: one outcome unit; scale s with any unit change.
-close <- function(actual, expected, s = 1) assert_conditions(
-  identical(dim(actual), dim(expected)), length(actual) == length(expected),
-  all(is.finite(actual)), all(is.finite(expected)),
-  all(abs(actual - expected) <= 1e-10 * s + 1e-10 * abs(expected)))
-
-error <- function(expr, text) {
-  e <- tryCatch(suppressWarnings(force(expr)), error = identity)
-  stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
-}
 
 # A numeric reference engine with an audit of its fits and predictions, and an
 # independent reference for the calibrated values.
@@ -88,7 +78,7 @@ testthat::test_that("a full linear workflow applies the matched calibrator to on
       dimnames = list(NULL, names(state$folds))) else input
     expected <- predict(source$calibrator, p)
     actual <- venn_abers_details(full, data)
-    close(actual$prediction$.pred, expected$prediction)
+    expect_close(actual$prediction$.pred, expected$prediction, scale = 1)
     stopifnot(all(actual$details$prediction_model == "full"), all(actual$details$model_source == "Full1"))
   }
   testthat::expect_true(TRUE)
@@ -117,7 +107,7 @@ testthat::test_that("full regression transfer averages independently computed fo
         for (i in seq_along(s$folds)) {
           f <- s$folds[[i]]; learned <- audit$fits[[before + i]]
           x <- data$x[f$analysis]; x[is.na(x)] <- median(x, na.rm = TRUE)
-          close(learned$x$x, (x - mean(x)) / sd(x))
+          expect_close(learned$x$x, (x - mean(x)) / sd(x), scale = 1)
           assert_conditions(identical(learned$x$id, data$id[f$analysis]),
             identical(as.vector(learned$y), data$truth[f$analysis]),
             identical(audit$predictions[[calls + i]], list(train = data$id[f$analysis], rows = data$id[f$assessment])),
@@ -131,9 +121,9 @@ testthat::test_that("full regression transfer averages independently computed fo
       recipe <- workflows::extract_recipe(s$models$Full1)
       x <- data$x; x[is.na(x)] <- median(x, na.rm = TRUE)
       stopifnot(identical(engine$x$id, data$id), identical(as.vector(engine$y), data$truth))
-      close(recipe$steps[[1L]]$medians[["x"]], median(x))
-      close(recipe$steps[[2L]]$means[["x"]], mean(x))
-      close(engine$x$x, (x - mean(x)) / sd(x))
+      expect_close(recipe$steps[[1L]]$medians[["x"]], median(x), scale = 1)
+      expect_close(recipe$steps[[2L]]$means[["x"]], mean(x), scale = 1)
+      expect_close(engine$x$x, (x - mean(x)) / sd(x), scale = 1)
       input <- predict(s$models$Full1, new)$.pred
       before <- length(audit$fits); calls <- length(audit$predictions)
       actual <- venn_abers_details(fits$full, new)
@@ -141,20 +131,20 @@ testthat::test_that("full regression transfer averages independently computed fo
         all(actual$details$prediction_model == "full"), all(actual$details$model_source == "Full1"))
       expected <- lapply(names(s$folds), function(id) {
         f <- s$folds[[id]]; cal <- s$calibration[[id]]
-        close(cal$prediction, predict(states$matched$models[[id]], data[f$assessment, ])$.pred, scale)
+        expect_close(cal$prediction, predict(states$matched$models[[id]], data[f$assessment, ])$.pred, scale)
         m <- if (length(option$epsilon)) floor(option$epsilon * (nrow(cal) + 1) / 2) else if (length(option$m)) option$m else 1
         stopifnot(f$moderation$m == m, s$parameters$effective$m[[id]] == m,
           f$moderation$epsilon == 2 * m / (nrow(cal) + 1), identical(f$moderation$requested, option))
         ref <- reference(cal, input, m)
-        close(as.matrix(actual$details[actual$details$fold == id, c("prediction", "lower", "upper")]), as.matrix(ref), scale)
+        expect_close(as.matrix(actual$details[actual$details$fold == id, c("prediction", "lower", "upper")]), as.matrix(ref), scale)
         ref
       })
       mean_points <- Reduce(`+`, lapply(expected, `[[`, "prediction")) / length(expected)
-      close(actual$prediction$.pred, mean_points, scale)
+      expect_close(actual$prediction$.pred, mean_points, scale)
       stopifnot(identical(actual$prediction, predict(fits$full, new)),
         identical(actual$prediction, predict(fits$full, new, type = "numeric")))
       if (method == "cross") {
-        close(as.matrix(actual$aggregate[c("lower", "upper")]),
+        expect_close(as.matrix(actual$aggregate[c("lower", "upper")]),
           as.matrix(Reduce(`+`, expected)[c("lower", "upper")] / length(expected)), scale)
         stopifnot(all(actual$aggregate$prediction_model == "full"),
           identical(actual$aggregate$model_source, rep(list("Full1"), nrow(new))))
@@ -198,11 +188,6 @@ testthat::test_that("full regression transfer reproduces the Python parity fixtu
   # Offline Python 1.5.4 components: feed identical held-out and new values
   # through a raw numeric engine. Invalid direct Python cells are excluded;
   # the independent repaired oracle and the exact zero-weight cases remain.
-  read_fixture <- function(name, text_columns) {
-    d <- read.csv(file.path("extdata", name), colClasses = "character")
-    for (column in setdiff(names(d), text_columns)) d[[column]] <- as.numeric(d[[column]])
-    d
-  }
   calibration <- read_fixture("regression-calibration.csv", "case_id")
   expected <- read_fixture("regression-predictions.csv", "case_id")
   options <- read_fixture("regression-options.csv", c("case_id", "parameter"))
@@ -221,9 +206,9 @@ testthat::test_that("full regression transfer reproduces the Python parity fixtu
       for (column in c("prediction", "lower", "upper")) {
         value <- if (column == "prediction") actual$prediction$.pred else if (method == "cross")
           actual$aggregate[[column]] else actual$details[[column]]
-        close(value, wanted[[column]], option$scale)
+        expect_close(value, wanted[[column]], option$scale)
         valid <- wanted$direct_valid == 1
-        close(value[valid], wanted[[paste0("direct_", column)]][valid], option$scale)
+        expect_close(value[valid], wanted[[paste0("direct_", column)]][valid], option$scale)
       }
     }
   }
@@ -236,7 +221,7 @@ testthat::test_that("invalid full regression options, data and plans fail before
   data <- original; base <- make_base(data)
   before <- length(audit$fits)
   rejected <- function(options, text) for (option in options)
-    error(do.call(calibrated_workflow, c(list(base, "truth", prediction_model = "full"), option)), text)
+    expect_error_text(do.call(calibrated_workflow, c(list(base, "truth", prediction_model = "full"), option)), text)
   rejected(list(list(classification = "binary"), list(event_level = "first"), list(precision = NULL), list(loss = "log")),
     "Regression does not accept explicit classification, event_level, precision or loss options.")
   rejected(list(list(model_training = "shared")), "`model_training` requires classification = 'ovo' or 'ovr'.")
@@ -245,19 +230,19 @@ testthat::test_that("invalid full regression options, data and plans fail before
   rejected(list(list(epsilon = 0), list(epsilon = 1), list(epsilon = NA_real_)),
     "`epsilon` must be one number strictly between 0 and 1.")
   for (bad in list(NULL, "f", "FULL", NA_character_, c("full", "matched"), TRUE))
-    error(calibrated_workflow(base, "truth", prediction_model = bad), "`prediction_model` must be one of: matched, full.")
-  error(calibrated_workflow(base, "truth", prediction_m = "full"), "`...` must be empty; unsupported argument: prediction_m.")
+    expect_error_text(calibrated_workflow(base, "truth", prediction_model = bad), "`prediction_model` must be one of: matched, full.")
+  expect_error_text(calibrated_workflow(base, "truth", prediction_m = "full"), "`...` must be empty; unsupported argument: prediction_m.")
   for (method in c("inductive", "cross")) {
     plan <- make_plan(data, method)
-    error(generics::fit(calibrated_workflow(base, "truth", method = method,
+    expect_error_text(generics::fit(calibrated_workflow(base, "truth", method = method,
       prediction_model = "full", splits = plan), data[30:1, ]), "Split data binding does not match the local selected raw data")
     for (option in list(list(m = 9), list(epsilon = .01))) {
-      error(generics::fit(do.call(calibrated_workflow, c(list(base, "truth", method = method,
+      expect_error_text(generics::fit(do.call(calibrated_workflow, c(list(base, "truth", method = method,
         prediction_model = "full", splits = plan), option)), data),
           if (method == "inductive") "Inductive1 calibration size 8: `m` must be" else "part1 calibration size 3: `m` must be")
     }
     invalid <- make_plan(data, method, list(1:28, 29:30))
-    error(generics::fit(calibrated_workflow(base, "truth", method = method,
+    expect_error_text(generics::fit(calibrated_workflow(base, "truth", method = method,
       prediction_model = "full", splits = invalid), data), "calibration size 2")
   }
   stopifnot(length(audit$fits) == before)
@@ -274,7 +259,7 @@ testthat::test_that("failed or nonfinite regression models name the fit that fai
         label <- if (size == 30L) "Full1" else if (method == "cross") "part1" else "Inductive1"
         engine <- do.call(parsnip::set_engine, c(list(spec, "reference"), setNames(list(size), arg)))
         broken <- workflows::update_model(base, engine)
-        error(generics::fit(calibrated_workflow(broken, "truth", method = method, prediction_model = "full",
+        expect_error_text(generics::fit(calibrated_workflow(broken, "truth", method = method, prediction_model = "full",
           splits = make_plan(data, method)), data), if (arg == "fail_size")
             paste(label, "base workflow training: untrainable regression model") else
             paste0("`", label, " base regression prediction` must be a numeric vector of finite values"))
@@ -316,14 +301,14 @@ testthat::test_that("automatic full regression plans replay exactly and reject o
       splits = local_calibration_splits(list(plan), names(data)), seed = 42), data)
     stopifnot(identical(venn_abers_details(auto, data), venn_abers_details(explicit, data)),
       any(grepl("full-model transfer", capture.output(print(workflows::extract_fit_engine(auto))), fixed = TRUE)))
-    for (type in c("prob", "class", "conf_int", "pred_int")) error(predict(auto, data, type = type),
+    for (type in c("prob", "class", "conf_int", "pred_int")) expect_error_text(predict(auto, data, type = type),
       "`type` must be one of: numeric.")
-    error(predict(auto, data, prediction_model = "matched"), "`...` must be empty; unsupported argument: prediction_model.")
-    error(venn_abers_details(auto, data, prediction_model = "matched"),
+    expect_error_text(predict(auto, data, prediction_model = "matched"), "`...` must be empty; unsupported argument: prediction_model.")
+    expect_error_text(venn_abers_details(auto, data, prediction_model = "matched"),
       "`...` must be empty; unsupported argument: prediction_model.")
-    error(predict(auto, data, loss = "log"), "Regression does not accept `loss`.")
-    error(venn_abers_details(auto, data, loss = NULL), "Regression does not accept `loss`.")
-    error(calibrate_workflow(workflows::extract_fit_engine(auto)$models$Full1, data, "truth",
+    expect_error_text(predict(auto, data, loss = "log"), "Regression does not accept `loss`.")
+    expect_error_text(venn_abers_details(auto, data, loss = NULL), "Regression does not accept `loss`.")
+    expect_error_text(calibrate_workflow(workflows::extract_fit_engine(auto)$models$Full1, data, "truth",
       prediction_model = "full"), "Unknown argument: 'prediction_model'.")
   }
   testthat::expect_true(TRUE)
@@ -390,15 +375,15 @@ testthat::test_that("outer full regression fits learn from their analysis rows o
         x <- local$x[f$analysis]; x[is.na(x)] <- median(x, na.rm = TRUE)
         stopifnot(identical(engine$x$id, local$id[f$analysis]), !any(engine$x$id %in% held$id),
           identical(as.vector(engine$y), local$truth[f$analysis]))
-        close(engine$x$x, (x - mean(x)) / sd(x))
+        expect_close(engine$x$x, (x - mean(x)) / sd(x), scale = 1)
       }
       rows <- checked$predictions$id == outer$id[i] & checked$predictions$id2 == outer$id2[i]
       p <- checked$predictions[rows, ]
-      close(p$.pred, predict(fits[[i]], held)$.pred)
+      expect_close(p$.pred, predict(fits[[i]], held)$.pred, scale = 1)
       input <- predict(state$models$Full1, held)$.pred
       expected <- lapply(names(state$folds), function(id)
         reference(state$calibration[[id]], input, state$parameters$effective$m[[id]])$prediction)
-      close(p$.pred, Reduce(`+`, expected) / length(expected))
+      expect_close(p$.pred, Reduce(`+`, expected) / length(expected), scale = 1)
       parts <- lapply(state$folds, function(f) rsample::make_splits(f[c("analysis", "assessment")], local))
       if (method == "cross") rsample::manual_rset(parts, names(state$folds)) else parts[[1L]]
     })
@@ -478,7 +463,7 @@ testthat::test_that("incomplete outer full regression evaluations never pass the
       if (change == "metric") bad$.metrics[[1L]] <- bad$.metrics[[1L]][-1L, ]
       if (change == "repeat") bad$id2[1L] <- "wrong"
       if (change == "truth") bad$.predictions[[1L]]$truth[1L] <- NA_real_
-      error(check(bad, outer), outer_audit_rejection[[change]])
+      expect_error_text(check(bad, outer), outer_audit_rejection[[change]])
     }
     fail_metric <- yardstick::new_numeric_metric(function(data, ...) stop("metric failed"), direction = "minimize")
     bad <- suppressWarnings(tune::fit_resamples(ordered_model, outer,
@@ -493,7 +478,7 @@ testthat::test_that("incomplete outer full regression evaluations never pass the
       bad_model <- calibrated_workflow(broken, "truth", method = method, prediction_model = "full", splits = ordered)
       bad <- suppressWarnings(tune::fit_resamples(bad_model, partial, metrics = scoring, control = control))
       stopifnot(nrow(tune::collect_notes(bad)) == length(sizes))
-      error(check(bad, partial), "nrow(notes) == 0L")
+      expect_error_text(check(bad, partial), "nrow(notes) == 0L")
     }
   }
   testthat::expect_true(TRUE)

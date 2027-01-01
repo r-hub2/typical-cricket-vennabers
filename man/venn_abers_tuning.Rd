@@ -29,6 +29,8 @@ numeric suffixes separated by an underscore (for example, \code{status_1}).
 Selected values and native results keep the original parameter IDs. The ID
 \code{id} itself is unsupported because native tune uses it for resample
 identities.
+In a fit with case weights, the resamples inside the native results hold them as
+the column \code{..case_weights}.
 Calibration selection also records the
 disjoint selection (S) and final fit (F) row positions. In full-model mode,
 \code{models} (per class pair in pairwise fits) holds one record per VA fold plus

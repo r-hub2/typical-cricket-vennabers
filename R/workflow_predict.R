@@ -31,6 +31,11 @@
          if (length(rows) > shown) paste(" and", length(rows) - shown, "more"))
 }
 
+# Numbers of an engine without the attributes it puts on them: predict.glm()
+# marks the doubtful rows of a rank-deficient fit in "non-estim". Classed values
+# and matrices are no plain numbers and stay as they are for the caller's check.
+.plain_values <- function(x) if (is.object(x) || !is.null(dim(x)) || is.vector(x)) x else as.vector(x)
+
 # Returns `p` with every missing row set to NA in all columns; any other invalid
 # value stops and names its rows. `rows` labels them.
 .validate_base_probabilities <- function(p, n, classes, id, rows = seq_len(n), missing_ok = TRUE) {
@@ -40,6 +45,7 @@
     stop(id, " base workflow probability prediction returned ", nrow(p),
          " rows for ", n, " input rows.", call. = FALSE)
   }
+  if (is.data.frame(p)) p[] <- lapply(p, .plain_values)
   requirement <- paste0(id, " base workflow must return finite probabilities for original classes ",
     paste(sQuote(classes), collapse = ", "), " in columns ", paste(sQuote(expected), collapse = ", "))
   if (!is.data.frame(p) || !setequal(names(p), expected) ||
@@ -72,6 +78,7 @@
 
 # Missing values pass; infinite ones stop and name their rows.
 .validate_base_numeric <- function(x, label, rows = seq_along(x)) {
+  x <- .plain_values(x)
   if (!is.vector(x) || !(is.numeric(x) || is.logical(x) && all(is.na(x)))) {
     stop("`", label, "` must be a numeric vector of finite values.", call. = FALSE)
   }
@@ -109,6 +116,7 @@
       !requireNamespace("tailor", quietly = TRUE)) {
     stop("Postprocessing prediction requires optional package 'tailor'.", call. = FALSE)
   }
+  if (inherits(object, "vennabers_frozen")) .load_frozen_tailor(object$models[[1L]], "Frozen workflow prediction")
   pairwise <- identical(requested$model_training, "pairwise")
   if (pairwise) .validate_pair_components(object)
   parts <- lapply(.fit_components(object), function(part) .predict_component(object, part, new_data, include_details))
@@ -197,6 +205,10 @@ print.vennabers_fit <- function(x, ...) {
   cat("Base fits:", source_fits, "\n")
   cat("Models per nonempty prediction:", retained, "\n")
   cat("Stored calibration rows:", calibration_rows, "(held-out truth and model predictions)\n")
+  if (!is.null(x$case_weights)) {
+    cat("case weights: model fits only; calibrated for rows as sampled\n")
+    cat("Calibration rows with case weight zero:", x$case_weights$zero_calibration_rows, "\n")
+  }
   # Only size-requested plans store U; older fits and calibration_prop plans have none.
   for (part in components) {
     sized <- part$folds$Inductive1
@@ -257,7 +269,9 @@ venn_abers_details <- function(object, new_data, ..., loss = NULL) {
   if (!inherits(state, "vennabers_fit")) {
     stop("`object` must be a fitted calibrated_workflow() or calibrate_workflow().", call. = FALSE)
   }
-  if (!frozen && !is.null(state$schema)) .schema_encoded_data(new_data, state$schema)
+  if (!frozen && !is.null(state$schema)) {
+    .schema_encoded_data(new_data, state$schema, weights = .case_weight_column(object, new_data))
+  }
   if (!missing(loss)) state <- .with_loss(state, loss)
   predictors <- if (frozen) .frozen_data(state, new_data) else
     hardhat::forge(new_data, blueprint = workflows::extract_mold(object)$blueprint)$predictors

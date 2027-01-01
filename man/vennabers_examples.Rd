@@ -70,7 +70,8 @@ Scripts: \file{sigmoid-holdout.R},
 \file{multiclass-ensemble.R},
 \file{regression-ensemble.R},
 \file{pairwise-postprocessing.R},
-\file{full-postprocessing.R}.
+\file{full-postprocessing.R},
+\file{tailor-venn-abers.R}.
 }
 \section{Grid and Bayes selection}{
 \code{vignette("examples-tuning", package = "vennabers")}.

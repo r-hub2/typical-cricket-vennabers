@@ -1,21 +1,25 @@
-# Tailor compatibility stays here. Never change its adjustments or learned engines.
+# Never change the adjustments or learned engines of a supplied Tailor.
 .configure_tailor_workflow <- function(workflow, method) {
   canonical <- if (method == "linear") tailor::tailor() |>
     tailor::adjust_numeric_calibration(method = method, smooth = FALSE) else
     tailor::tailor() |> tailor::adjust_probability_calibration(method = method, smooth = FALSE)
   post <- tryCatch(workflows::extract_postprocessor(workflow), error = function(e) NULL)
   if (is.null(post)) return(workflows::add_tailor(workflow, canonical))
-  if (!inherits(post, "tailor") || length(post$adjustments) != 1L ||
+  canonical <- .tailor_layout(canonical)
+  post <- if (inherits(post, "tailor")) .tailor_layout(post)
+  if (is.null(post) || length(post$adjustments) != 1L ||
       !identical(post$type, canonical$type) || !is.null(post$columns) || ncol(post$ptype)) {
     stop("Postprocessing requires exactly one untrained canonical Tailor ", method, " step with smooth=FALSE.", call. = FALSE)
   }
   step <- post$adjustments[[1L]]
   expected <- canonical$adjustments[[1L]]
-  if (!setequal(names(step$arguments), names(expected$arguments))) {
+  arguments <- .adjustment_arguments(step)
+  canonical_order <- names(.adjustment_arguments(expected))
+  if (!setequal(names(arguments), canonical_order)) {
     stop("Postprocessing Tailor arguments must be exactly method='", method, "', smooth=FALSE.", call. = FALSE)
   }
   # Normalize only a comparison copy; preserve the supplied Tailor unchanged.
-  step$arguments <- step$arguments[names(expected$arguments)]
+  step$arguments <- arguments[canonical_order]
   if (!identical(step, expected)) stop("Postprocessing Tailor step must match the untrained canonical ", method, " step.", call. = FALSE)
   workflow
 }
@@ -37,19 +41,22 @@
   prediction
 }
 
-# Tailor has no public learned-model extractor. Keep the read-only layout check
-# at this boundary, and fail explicitly if an update changes the supported state.
+# The rank and coefficients P has learned. Stops unless exactly the requested
+# method was learned and converged: Tailor itself accepts a failed fit.
 .tailor_fit_info <- function(post, method, classes, size) {
-  if (!inherits(post, "tailor") || !tailor::tailor_fully_trained(post) || length(post$adjustments) != 1L) {
+  adjustments <- if (inherits(post, "tailor")) .tailor_layout(post)$adjustments
+  if (length(adjustments) != 1L || !tailor::tailor_fully_trained(post)) {
     stop("P has no learned ", method, " state; failed fits and switches to none are not allowed.", call. = FALSE)
   }
-  step <- post$adjustments[[1L]]
-  fit <- step$results$fit
-  if (!identical(step$arguments$method, method) || !inherits(fit, paste0("cal_estimate_", method)) ||
-      length(fit$estimates) != 1L || !is.list(fit$estimates[[1L]])) {
-    stop("P has no learned ", method, " state; unsupported Tailor state, failed fits and switches to none are not allowed.", call. = FALSE)
+  step <- adjustments[[1L]]
+  fit <- .adjustment_fit(step)
+  estimates <- if (inherits(fit, paste0("cal_estimate_", method))) .calibration_estimates(fit)
+  if (!identical(.adjustment_arguments(step)$method, method) || length(estimates) != 1L || !is.list(estimates[[1L]])) {
+    stop("P has no learned ", method, " state; failed fits, switches to none and an unsupported state of tailor ",
+         utils::packageVersion("tailor"), " or probably ", utils::packageVersion("probably"),
+         " are not allowed.", call. = FALSE)
   }
-  estimate <- fit$estimates[[1L]]$estimate
+  estimate <- .calibration_model(estimates[[1L]])
   rank <- if (method == "linear") 2L else length(classes)
   if (!inherits(estimate, if (method == "multinomial") "multinom" else "glm") ||
       !identical(estimate$rank, rank) || size <= rank) {
@@ -63,9 +70,10 @@
   list(rank = rank, coefficients = coefficients)
 }
 
-.fit_tailor_workflow <- function(workflow, data, data_calibration, domain, method, context) {
+# `weights` belong to the rows of `data` (B); Tailor learns on P without weights.
+.fit_tailor_workflow <- function(workflow, data, data_calibration, domain, method, context, weights = NULL) {
   post <- workflows::extract_postprocessor(workflow)
-  base <- generics::fit(.without_postprocessor(workflow), data)
+  base <- .fit_base_model(.without_postprocessor(workflow), data, NULL, weights)
   prediction <- .tailor_input(base, data_calibration, domain$classes)
   prediction[[domain$outcome]] <- data_calibration[[domain$outcome]]
   prediction <- prediction[.usable_P(prediction[startsWith(names(prediction), ".pred")], data_calibration, domain,

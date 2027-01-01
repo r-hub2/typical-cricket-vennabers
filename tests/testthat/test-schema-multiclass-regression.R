@@ -1,18 +1,7 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
-
-error <- function(expr, text) {
-  e <- tryCatch(force(expr), error = identity)
-  stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
-}
 
 # Fixed before comparison: s=1 outcome unit, multiplied when units change.
-close <- function(actual, expected, scale = NULL) {
-  assert_conditions(identical(dim(actual), dim(expected)), length(actual) == length(expected),
-            all(is.finite(actual)), all(is.finite(expected)),
-            all(abs(actual - expected) <= if (is.null(scale)) 1e-10 else 1e-10 * scale + 1e-10 * abs(expected)))
-}
 
 encoded_reference_engine <- function() {
   # Public reference engine records the actual training data and distinguishes folds.
@@ -110,10 +99,10 @@ testthat::test_that("encoded multiclass workflows match the manual cores", {
         expected <- predict(core, if (method == "cross") new_p else new_p[[1]], loss = loss, type = "details")
         native <- venn_abers_details(fit, new, loss = loss)
         decoded <- venn_abers_decode(native, schema)
-        close(decoded$probability, expected$prediction)
+        expect_close(decoded$probability, expected$prediction)
         diagnostics <- if (classification == "ovo") expected$pairs else expected$classes
-        close(as.matrix(decoded$details[c("lower", "upper", "probability")]),
-              as.matrix(diagnostics[c("lower", "upper", "probability")]))
+        expect_close(as.matrix(decoded$details[c("lower", "upper", "probability")]),
+                     as.matrix(diagnostics[c("lower", "upper", "probability")]))
         stopifnot(identical(decoded$details$row, diagnostics$row),
                   identical(decoded$details$event_class, diagnostics$event),
                   identical(decoded$probability, venn_abers_decode(predict(fit, new, type = "prob", loss = loss), schema)$probability))
@@ -153,21 +142,21 @@ testthat::test_that("multiclass schema conflicts fail before any model fit", {
     new <- data[c(1, 19, 87), setdiff(names(data), outcome)]
     # Early schema/universe failures must precede any model fit.
     before <- counts$fits
-    error(calibrated_workflow(base, outcome, schema = schema, event_level = "first"),
+    expect_error_text(calibrated_workflow(base, outcome, schema = schema, event_level = "first"),
       "Outcome, classification and event_level must agree with `schema`.")
-    error(calibrated_workflow(base, outcome, schema = schema, classification = "binary"),
+    expect_error_text(calibrated_workflow(base, outcome, schema = schema, classification = "binary"),
       "Outcome, classification and event_level must agree with `schema`.")
     bad <- data; bad[[outcome]] <- factor(bad[[outcome]], levels = rev(state$class_levels))
-    error(generics::fit(model, bad), "Encoded outcome must be a factor with class order and ordered status matching the schema")
+    expect_error_text(generics::fit(model, bad), "Encoded outcome must be a factor with class order and ordered status matching the schema")
     bad <- data; bad[[outcome]][1] <- NA
-    error(generics::fit(model, bad), paste0("Outcome '", outcome, "' must be nonmissing"))
+    expect_error_text(generics::fit(model, bad), paste0("Outcome '", outcome, "' must be nonmissing"))
     bad <- data[data[[outcome]] != state$class_levels[k], ]
-    error(generics::fit(model, bad), paste0("Outcome '", outcome, "' must contain all classes in the development data."))
+    expect_error_text(generics::fit(model, bad), paste0("Outcome '", outcome, "' must contain all classes in the development data."))
     foreign <- venn_abers_schema(original, schema$outcome, classification = if (classification == "ovo") "ovr" else "ovo")
     bad <- data; attr(bad, "vennabers_schema") <- foreign
-    error(generics::fit(model, bad), "Object is bound to a different schema.")
-    error(predict(fit, bad, type = "prob"), "Object is bound to a different schema.")
-    error(venn_abers_decode(venn_abers_details(fit, new), foreign), "Object is bound to a different schema.")
+    expect_error_text(generics::fit(model, bad), "Object is bound to a different schema.")
+    expect_error_text(predict(fit, bad, type = "prob"), "Object is bound to a different schema.")
+    expect_error_text(venn_abers_decode(venn_abers_details(fit, new), foreign), "Object is bound to a different schema.")
     stopifnot(counts$fits == before)
   }
   testthat::expect_true(TRUE)
@@ -225,21 +214,21 @@ testthat::test_that("encoded regression workflows match the manual cores at ever
         native <- venn_abers_details(fit, new)
         decoded <- venn_abers_decode(native, schema)
         points <- if (method == "cross") expected$prediction else expected
-        close(decoded$prediction, points$prediction, scale)
+        expect_close(decoded$prediction, points$prediction, scale)
         stopifnot(identical(decoded$details, native$details), is.null(decoded$probability), is.null(decoded$class),
                   identical(decoded$prediction, venn_abers_decode(predict(fit, new), schema)$prediction))
         if (method == "cross") {
           stopifnot(identical(decoded$aggregate, native$aggregate))
-          close(as.matrix(decoded$aggregate[c("lower", "upper")]), as.matrix(points[c("lower", "upper")]), scale)
-          for (id in names(state$folds)) close(as.matrix(decoded$details[decoded$details$fold == id,
+          expect_close(as.matrix(decoded$aggregate[c("lower", "upper")]), as.matrix(points[c("lower", "upper")]), scale)
+          for (id in names(state$folds)) expect_close(as.matrix(decoded$details[decoded$details$fold == id,
             c("prediction", "lower", "upper")]), as.matrix(expected$folds[[id]]), scale)
-          close(rowMeans(matrix(decoded$details$prediction, nrow(new))), decoded$prediction, scale)
+          expect_close(rowMeans(matrix(decoded$details$prediction, nrow(new))), decoded$prediction, scale)
           if (i == 1L && scale == 1 && !is.null(option$m)) {
             wrong <- do.call(cbind, rev(new_p)); colnames(wrong) <- names(new_p)
             stopifnot(any(abs(predict(core, wrong)$prediction - points$prediction) > 1e-5),
               any(abs(as.vector(matrix(decoded$details$prediction, nrow(new)) %*% lengths(held) / 60) - points$prediction) > 1e-5))
           }
-        } else close(as.matrix(decoded$details[c("prediction", "lower", "upper")]), as.matrix(points), scale)
+        } else expect_close(as.matrix(decoded$details[c("prediction", "lower", "upper")]), as.matrix(points), scale)
         for (n in 0:1) {
           d <- venn_abers_decode(venn_abers_details(fit, new[seq_len(n), ]), schema)
           assert_conditions(is.double(d$prediction), length(d$prediction) == n,
@@ -263,17 +252,17 @@ testthat::test_that("regression schema conflicts fail before any model fit", {
         splits = unequal_plan(data, method, list(1:7, 8:23, 24:60)), epsilon = .5)
       before <- counts$fits
       for (option in list(list(classification = "binary"), list(event_level = "first"), list(loss = "log"),
-                          list(precision = NULL))) error(do.call(calibrated_workflow,
+                          list(precision = NULL))) expect_error_text(do.call(calibrated_workflow,
         c(list(workflow = base, outcome = outcome, schema = schema), option)),
         if (names(option) %in% c("classification", "event_level"))
           "Outcome, classification and event_level must agree with `schema`." else
           "Regression does not accept explicit classification, event_level, precision or loss options.")
       bad <- data; bad[[outcome]][1] <- Inf
-      error(generics::fit(model, bad), "must be a numeric vector of finite values.")
+      expect_error_text(generics::fit(model, bad), "must be a numeric vector of finite values.")
       bad <- data; bad[[outcome]] <- factor(bad[[outcome]])
-      error(generics::fit(model, bad), "must be a numeric vector of finite values.")
+      expect_error_text(generics::fit(model, bad), "must be a numeric vector of finite values.")
       bad <- data; attr(bad, "vennabers_schema") <- NULL; bad[[1]][1] <- 999
-      error(generics::fit(model, bad), "Split data binding does not match the local selected raw data")
+      expect_error_text(generics::fit(model, bad), "Split data binding does not match the local selected raw data")
       stopifnot(counts$fits == before)
     }
   }
@@ -316,7 +305,7 @@ testthat::test_that("empty calibration classes and pairs are rejected before fit
     model <- calibrated_workflow(base, outcome, schema = schema, method = "cross", splits = plan)
     before <- counts$fits
     if (classification == "ovo") {
-      error(generics::fit(model, data), "Empty calibration for pair")
+      expect_error_text(generics::fit(model, data), "Empty calibration for pair")
       stopifnot(counts$fits == before)
     } else {
       fit <- generics::fit(model, data)
@@ -326,7 +315,7 @@ testthat::test_that("empty calibration classes and pairs are rejected before fit
     absent <- which(data[[outcome]] != schema$classes[3])
     plan <- rsample::make_splits(list(analysis = setdiff(1:60, absent), assessment = absent), data)
     before <- counts$fits
-    error(generics::fit(calibrated_workflow(base, outcome, schema = schema, splits = plan), data),
+    expect_error_text(generics::fit(calibrated_workflow(base, outcome, schema = schema, splits = plan), data),
       "Every class in `truth` must be observed in the calibration set")
     stopifnot(counts$fits == before)
   }
@@ -342,7 +331,7 @@ testthat::test_that("an invalid regression calibration size fails before any mod
   plans <- lapply(list(1:58, 59:60), function(h) rsample::make_splits(
     list(analysis = setdiff(1:60, h), assessment = h), data))
   before <- counts$fits
-  error(generics::fit(calibrated_workflow(base, schema$encoded_outcome, schema = schema, method = "cross",
+  expect_error_text(generics::fit(calibrated_workflow(base, schema$encoded_outcome, schema = schema, method = "cross",
     splits = rsample::manual_rset(plans, c("valid", "invalid"))), data), "invalid calibration size 2")
   stopifnot(counts$fits == before)
   testthat::expect_true(TRUE)

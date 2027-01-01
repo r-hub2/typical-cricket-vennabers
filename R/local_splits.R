@@ -20,8 +20,9 @@
 
 .split_positions <- function(split, data, id) {
   schema <- attr(data, "vennabers_schema", exact = TRUE)
-  if (!is.null(schema)) .schema_binding(split$data, schema)
-  if (!identical(.local_split_data(split$data, names(data)),
+  bound <- .split_data(split)
+  if (!is.null(schema)) .schema_binding(bound, schema)
+  if (!identical(.local_split_data(bound, names(data)),
                  .local_split_data(data, names(data)))) {
     stop("Split data binding does not match the local selected raw data (values, types, levels or row order).", call. = FALSE)
   }
@@ -72,8 +73,8 @@ local_calibration_splits <- function(splits, columns) {
     tryCatch({
       cross <- inherits(splits[[i]], "rset")
       schemas[[i]] <- lapply(if (cross) splits[[i]]$splits else list(splits[[i]]),
-                            function(s) attr(s$data, "vennabers_schema", exact = TRUE))
-      bound <- if (cross) splits[[i]]$splits[[1L]]$data else splits[[i]]$data
+                            function(s) attr(.split_data(s), "vennabers_schema", exact = TRUE))
+      bound <- .split_data(if (cross) splits[[i]]$splits[[1L]] else splits[[i]])
       snapshots[[i]] <- .local_split_data(bound, columns)
       data <- bound[columns]
       plans[[i]] <- if (cross) list(method = "cross", folds = .cross_splits(splits[[i]], data)) else

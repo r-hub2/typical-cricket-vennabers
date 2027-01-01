@@ -2,19 +2,9 @@ testthat::test_that("regression-parity", {
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
 
-read_fixture <- function(name, text_columns) {
-  path <- file.path("extdata", name)
-  result <- read.csv(path, colClasses = "character")
-  for (column in setdiff(names(result), text_columns)) result[[column]] <- as.numeric(result[[column]])
-  result
-}
 calibration <- read_fixture("regression-calibration.csv", "case_id")
 expected <- read_fixture("regression-predictions.csv", "case_id")
 options <- read_fixture("regression-options.csv", c("case_id", "parameter"))
-close <- function(actual, wanted, scale) {
-  stopifnot(all(is.finite(actual)), all(is.finite(wanted)),
-            all(abs(actual - wanted) <= 1e-10 * scale + 1e-10 * abs(wanted)))
-}
 
 # Independent max-min characterization of isotonic regression: append the
 # hypothetical observation, pool equal scores, then consider every contiguous
@@ -51,9 +41,9 @@ for (i in seq_len(nrow(options))) {
   stopifnot(identical(names(actual), c("prediction", "lower", "upper")),
             nrow(actual) == nrow(wanted), all(vapply(actual, typeof, "") == "double"))
   for (column in names(actual)) {
-    close(actual[[column]], wanted[[column]], option$scale)
+    expect_close(actual[[column]], wanted[[column]], option$scale)
     valid <- wanted$direct_valid == 1
-    close(actual[[column]][valid], wanted[[paste0("direct_", column)]][valid], option$scale)
+    expect_close(actual[[column]][valid], wanted[[paste0("direct_", column)]][valid], option$scale)
   }
   zero <- actual$lower == fit$a & actual$upper == fit$b
   vanished[[i]] <- cbind(actual[zero, ], a = rep(fit$a, sum(zero)), b = rep(fit$b, sum(zero)),
@@ -66,13 +56,13 @@ for (i in seq_len(nrow(options))) {
   permuted <- do.call(venn_abers_regression,
                       c(list(truth = cal$truth[permutation], prediction = cal$prediction[permutation]),
                         setNames(list(option$requested), option$parameter)))
-  close(as.matrix(predict(permuted, rev(wanted$input))),
-        as.matrix(actual[nrow(actual):1L, ]), option$scale)
+  expect_close(as.matrix(predict(permuted, rev(wanted$input))),
+               as.matrix(actual[nrow(actual):1L, ]), option$scale)
   if (endsWith(option$case_id, "_ordinary")) {
     lower <- vapply(wanted$input, function(new) isotonic_at(cal$lower_truth, cal$prediction, new, option$a), 0)
     upper <- vapply(wanted$input, function(new) isotonic_at(cal$upper_truth, cal$prediction, new, option$b), 0)
-    close(actual$lower, lower, option$scale)
-    close(actual$upper, upper, option$scale)
+    expect_close(actual$lower, lower, option$scale)
+    expect_close(actual$upper, upper, option$scale)
   }
 }
 

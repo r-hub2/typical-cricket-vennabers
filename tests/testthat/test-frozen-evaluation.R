@@ -7,16 +7,10 @@ testthat::test_that("frozen-evaluation", {
   # then calibrates each returned workflow on separate calibration rows, which
   # neither the outer analysis nor the outer assessment data contain.
   post_available <- packages_available("tailor", "probably", "mgcv")
-  guards <- list(c("stats", "glm.fit"), c("stats", "lm.fit"), c("nnet", "multinom"),
-                 c("workflows", "fit.workflow"), c("recipes", "prep.recipe"))
-  if (post_available) guards <- c(guards, list(c("tailor", "fit.tailor"), c("mgcv", "gam")))
-  active <- FALSE
-  guard <- function(on) if (on != active) {
-    for (g in guards) if (on) trace(g[2L], where = asNamespace(g[1L]), tracer = quote(stop("Unexpected learning")),
-                                    print = FALSE) else untrace(g[2L], where = asNamespace(g[1L]))
-    active <<- on
-  }
-  on.exit(guard(FALSE), add = TRUE)
+  learning <- c(workflows = "fit.workflow", recipes = "prep.recipe", stats = "glm.fit", stats = "lm.fit", nnet = "multinom",
+    if (post_available) c(tailor = "fit.tailor", mgcv = "gam"))
+  unblock <- function() NULL
+  on.exit(unblock(), add = TRUE)
   for (method in c("binary", "ovo", "ovr", "regression")) for (post in if (post_available) c(FALSE, TRUE) else FALSE) {
     regression <- method == "regression"
     classes <- if (method == "binary") c("yes", "no") else c("third", "first", "second")
@@ -64,7 +58,7 @@ testthat::test_that("frozen-evaluation", {
     assert_conditions(nrow(tune::collect_notes(evaluation)) == 0L, nrow(extracts) == nrow(folds),
               identical(paste(extracts$id, extracts$id2), paste(folds$id, folds$id2)),
               nrow(tune::collect_metrics(evaluation, summarize = FALSE)) == nrow(folds) * if (regression) 1L else 2L)
-    guard(TRUE)
+    unblock <- block_calls(learning)
     keys <- character()
     for (i in seq_len(nrow(folds))) {
       workflow <- extracts$.extracts[[i]]
@@ -82,7 +76,7 @@ testthat::test_that("frozen-evaluation", {
       keys <- c(keys, paste(folds$id[i], folds$id2[i], rows, extracts$.config[i]))
     }
     stopifnot(!anyDuplicated(keys), setequal(keys, paste(native$id, native$id2, native$.row, native$.config)))
-    guard(FALSE)
+    unblock()
 
     # last_fit: the extracted workflow learned only from its analysis rows.
     split <- withr::with_seed(33, rsample::initial_split(outer_data, prop = 1 / 2))
@@ -93,7 +87,7 @@ testthat::test_that("frozen-evaluation", {
     changed_split <- withr::with_seed(33, rsample::initial_split(changed, prop = 1 / 2))
     other <- withr::with_seed(34, tune::last_fit(base, changed_split, metrics = metrics))
     stopifnot(identical(changed_split$in_id, split$in_id))
-    guard(TRUE)
+    unblock <- block_calls(learning)
     workflow <- tune::extract_workflow(final)
     native <- tune::collect_predictions(final)
     adopted <- adopt(workflow, calibration)
@@ -131,7 +125,7 @@ testthat::test_that("frozen-evaluation", {
                           predict(calibrate_workflow(workflow, calibration, "truth", classification = method, loss = chosen),
                                   assessment)))
     }
-    guard(FALSE)
+    unblock()
   }
 
   skip_if_no_packages("tailor", "probably", "mgcv")

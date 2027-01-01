@@ -13,14 +13,22 @@ model_adapter <- function(mode, fit, predict) {
   .integration_packages()
   .register_model_adapter()
   callbacks <- structure(list(mode = mode, fit = fit, predict = predict), class = "vennabers_adapter_callbacks")
+  engine <- .adapter_engines[[if (.takes_weights(fit)) "weights" else "plain"]]
   spec <- parsnip::new_model_spec("vennabers_adapter", args = list(), eng_args = NULL,
-                                  mode = mode, method = NULL, engine = "callbacks")
-  parsnip::set_engine(spec, "callbacks", parameters = callbacks)
+                                  mode = mode, method = NULL, engine = engine)
+  parsnip::set_engine(spec, engine, parameters = callbacks)
 }
 
-.fit_model_adapter <- function(x, y, callbacks) {
+# `...` does not count: a function could take the weights there without a sign
+# that it uses them.
+.takes_weights <- function(fit) "weights" %in% names(formals(fit))
+
+# Without weights the callback is called with x and y only, so its own default
+# for `weights` holds.
+.fit_model_adapter <- function(x, y, callbacks, weights = NULL) {
   if (is.data.frame(y) && ncol(y) == 1L) y <- y[[1L]]
-  state <- tryCatch(callbacks$fit(as.data.frame(x), y),
+  state <- tryCatch(if (is.null(weights)) callbacks$fit(as.data.frame(x), y) else
+                      callbacks$fit(as.data.frame(x), y, weights = weights),
                     error = function(e) stop("model_adapter() `fit` callback: ", conditionMessage(e), call. = FALSE))
   structure(list(state = state, predict = callbacks$predict, mode = callbacks$mode,
                  class_levels = if (callbacks$mode == "classification") levels(y)),

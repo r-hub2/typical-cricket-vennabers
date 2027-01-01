@@ -6,10 +6,6 @@ testthat::test_that("schema-resampling", {
   sys.source(system.file("examples", "encoded-binary.R", package = "vennabers"), example)
   check <- example$check_encoded_evaluation
   original <- example$development
-  error <- function(expr, text) {
-    result <- tryCatch(suppressWarnings(force(expr)), error = identity)
-    stopifnot(inherits(result, "error"), grepl(text, conditionMessage(result), fixed = TRUE))
-  }
   for (method in c("inductive", "cross")) for (event in c("first", "second")) for (prediction_model in c("matched", "full")) {
     schema <- venn_abers_schema(original, ".pred_class", event_level = event)
     data <- venn_abers_encode(original, schema)
@@ -72,7 +68,7 @@ testthat::test_that("schema-resampling", {
     # All-fit failure and metric failures remain visible to ordinary collectors.
     global <- if (method == "cross") rsample::vfold_cv(data, v = 2) else rsample::initial_split(data)
     bad <- suppressWarnings(run(calibrated_workflow(base, outcome, schema = schema, method = method, prediction_model = prediction_model, splits = global)))
-    error(check(bad, outer, schema), "nrow(notes) == 0L")
+    expect_error_text(check(bad, outer, schema), "nrow(notes) == 0L")
     stopifnot(nrow(tune::collect_notes(bad)) == nrow(outer))
     fail_metric <- yardstick::new_prob_metric(function(data, ...) stop("metric failed"), direction = "minimize")
     bad <- suppressWarnings(run(model, yardstick::metric_set(yardstick::brier_class, fail_metric)))
@@ -86,7 +82,7 @@ testthat::test_that("schema-resampling", {
       resolver(local)
     }
     bad <- suppressWarnings(run(calibrated_workflow(base, outcome, schema = schema, method = method, prediction_model = prediction_model, splits = partial)))
-    error(check(bad, outer, schema), "nrow(notes) == 0L")
+    expect_error_text(check(bad, outer, schema), "nrow(notes) == 0L")
     stopifnot(nrow(tune::collect_notes(bad)) > 0L, nrow(tune::collect_predictions(bad)) < nrow(checked$decoded$identity))
     # Missing or duplicated rows, candidate identity and metric removal are caught.
     for (change in c("missing", "duplicate", "config", "metric", "truth")) {
@@ -96,7 +92,7 @@ testthat::test_that("schema-resampling", {
       if (change == "config") bad$.predictions[[1]]$.config <- "unexpected"
       if (change == "metric") bad$.metrics[[1]] <- bad$.metrics[[1]][-1, ]
       if (change == "truth") bad$.predictions[[1]][[outcome]][1] <- NA
-      error(check(bad, outer, schema), encoded_audit_rejection[[change]])
+      expect_error_text(check(bad, outer, schema), encoded_audit_rejection[[change]])
     }
   }
 

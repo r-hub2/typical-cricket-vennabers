@@ -40,7 +40,7 @@ if (all(vapply(c("vennabers", "tune", "yardstick", "recipes"),
       stopifnot(all(abs(m$.estimate - values[m$.metric]) <= 1e-10))
     }
   }
-  for (input in c("probability", "glm_link")) for (method in c("inductive", "cross")) for (event in c("first", "second")) {
+  for (input in c("probability", "glm_link", "probability_logit")) for (method in c("inductive", "cross")) for (event in c("first", "second")) {
     post <- list(method = "sigmoid", strategy = "holdout", prop = .3, sigmoid_input = input)
     spec <- vennabers::calibrated_workflow(base, "truth", method = method, event_level = event,
       seed = 42, postprocessing = post)

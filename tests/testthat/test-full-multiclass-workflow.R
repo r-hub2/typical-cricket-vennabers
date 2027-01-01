@@ -1,14 +1,5 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
-
-close <- function(actual, expected) stopifnot(identical(dim(actual), dim(expected)),
-  all(is.finite(actual)), all(abs(actual - expected) <= 1e-10))
-
-error <- function(expr, text) {
-  e <- tryCatch(suppressWarnings(force(expr)), error = identity)
-  stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
-}
 
 # A shared reference engine with an audit of its fits and predictions, and an
 # independent reference for the coupled probabilities.
@@ -81,7 +72,7 @@ shared_transfer_case <- function() {
         rows <- if (classification == "ovo") cal$truth %in% problem else rep(TRUE, length(cal$truth))
         binary <- venn_abers(cal$truth[rows] == event, score(cal$probability, problem)[rows], precision)
         expected <- predict(binary, score(input, problem), loss = loss)
-        close(as.matrix(parts[parts$fold == id, c("lower", "upper", "probability")]), as.matrix(expected))
+        expect_close(as.matrix(parts[parts$fold == id, c("lower", "upper", "probability")]), as.matrix(expected))
         expected
       })
       lower <- vapply(endpoints, `[[`, numeric(nrow(input)), "lower")
@@ -186,7 +177,7 @@ testthat::test_that("full multiclass transfer couples independently computed bin
               identical(as.vector(learned$y), as.vector(data$truth[f$analysis])),
               identical(audit$predictions[[calls + i]], list(train = data$id[f$analysis], rows = data$id[f$assessment])),
               identical(s$calibration[[i]]$row, f$assessment), identical(s$calibration[[i]]$truth, data$truth[f$assessment]))
-            close(learned$x$x, (x - mean(x)) / sd(x))
+            expect_close(learned$x$x, (x - mean(x)) / sd(x))
           }
         }
         s <- states$full
@@ -196,8 +187,8 @@ testthat::test_that("full multiclass transfer couples independently computed bin
         learned <- workflows::extract_recipe(s$models$Full1)
         x <- data$x
         x[is.na(x)] <- median(x, na.rm = TRUE)
-        close(unname(learned$steps[[2L]]$means[["x"]]), mean(x))
-        for (id in names(s$folds)) close(s$calibration[[id]]$probability,
+        expect_close(unname(learned$steps[[2L]]$means[["x"]]), mean(x))
+        for (id in names(s$folds)) expect_close(s$calibration[[id]]$probability,
           probability(states$matched$models[[id]], data[s$folds[[id]]$assessment, ]))
         input <- probability(s$models$Full1, new)
         for (loss in c("log", "brier")) {
@@ -209,7 +200,7 @@ testthat::test_that("full multiclass transfer couples independently computed bin
             all(d$prediction_model == "full"), all(d$model_source == "Full1"),
             identical(unique(d$fold), names(s$folds)), identical(names(actual$prediction), paste0(".pred_", classes)))
           expected <- reference(s, input, classification, precision, loss, d)
-          close(as.matrix(actual$prediction), expected$prediction)
+          expect_close(as.matrix(actual$prediction), expected$prediction)
           maximum_error <- max(maximum_error, abs(as.matrix(actual$prediction) - expected$prediction))
           stopifnot(identical(actual$prediction, predict(fits$full, new, type = "prob", loss = loss)),
             identical(as.character(predict(fits$full, new, type = "class", loss = loss)$.pred_class),
@@ -252,22 +243,22 @@ testthat::test_that("invalid model_training and prediction_model requests fail b
   state <- workflows::extract_fit_engine(full)
   before <- length(audit$fits)
   for (bad in list(NULL, "s", "SHARED", NA_character_, c("shared", "shared"), TRUE)) {
-    for (classification in c("ovo", "ovr")) error(calibrated_workflow(base, "truth",
+    for (classification in c("ovo", "ovr")) expect_error_text(calibrated_workflow(base, "truth",
       classification = classification, model_training = bad), "`model_training` must be one of: shared, pairwise.")
   }
-  error(calibrated_workflow(base, "truth", classification = "ovo", model_train = "shared"),
+  expect_error_text(calibrated_workflow(base, "truth", classification = "ovo", model_train = "shared"),
     "`...` must be empty; unsupported argument: model_train.")
   binary <- workflows::workflow() |> workflows::add_formula(truth ~ x) |> workflows::add_model(spec)
-  error(calibrated_workflow(binary, "truth", model_training = "shared"),
+  expect_error_text(calibrated_workflow(binary, "truth", model_training = "shared"),
     "`model_training` requires classification = 'ovo' or 'ovr'.")
   reg <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::linear_reg(engine = "lm"))
-  error(calibrated_workflow(reg, "truth", model_training = "shared"),
+  expect_error_text(calibrated_workflow(reg, "truth", model_training = "shared"),
     "`model_training` requires classification = 'ovo' or 'ovr'.")
-  error(predict(full, new, model_training = "shared"), "`...` must be empty; unsupported argument: model_training.")
-  error(predict(full, new, prediction_model = "matched"), "`...` must be empty; unsupported argument: prediction_model.")
-  error(venn_abers_details(full, new, model_training = "shared"), "`...` must be empty; unsupported argument: model_training.")
-  error(calibrate_workflow(state$models$Full1, data, "truth", classification = "ovo",
+  expect_error_text(predict(full, new, model_training = "shared"), "`...` must be empty; unsupported argument: model_training.")
+  expect_error_text(predict(full, new, prediction_model = "matched"), "`...` must be empty; unsupported argument: prediction_model.")
+  expect_error_text(venn_abers_details(full, new, model_training = "shared"), "`...` must be empty; unsupported argument: model_training.")
+  expect_error_text(calibrate_workflow(state$models$Full1, data, "truth", classification = "ovo",
     model_training = "shared"), "Unknown argument: 'model_training'.")
   stopifnot(length(audit$fits) == before)
   testthat::expect_true(TRUE)
@@ -280,24 +271,24 @@ testthat::test_that("mismatched plans, failed fits and invalid probabilities are
   for (method in c("inductive", "cross")) for (classification in c("ovo", "ovr")) {
     plan <- make_plan(data, method)
     before <- length(audit$fits)
-    error(generics::fit(calibrated_workflow(base, "truth", method = method, classification = classification,
+    expect_error_text(generics::fit(calibrated_workflow(base, "truth", method = method, classification = classification,
       prediction_model = "full", splits = plan), data[60:1, ]), "Split data binding does not match the local selected raw data")
     absent <- data[data$truth != classes[1L], ]
-    error(generics::fit(calibrated_workflow(base, "truth", method = method, classification = classification,
+    expect_error_text(generics::fit(calibrated_workflow(base, "truth", method = method, classification = classification,
       prediction_model = "full"), absent), "Outcome 'truth' must contain all classes in the development data.")
     invalid <- make_plan(data, method, if (method == "inductive") list(1L) else list(1L, 2:30, 31:60))
-    if (method == "inductive" || classification == "ovo") error(generics::fit(calibrated_workflow(base, "truth",
+    if (method == "inductive" || classification == "ovo") expect_error_text(generics::fit(calibrated_workflow(base, "truth",
       method = method, classification = classification, prediction_model = "full", splits = invalid), data),
         if (method == "inductive") "Every class in `truth` must be observed in the calibration set" else "Empty calibration for pair [a b, a.b] in fold [part1].")
     stopifnot(length(audit$fits) == before)
     for (size in c(60L, if (method == "inductive") 48L else 24L)) {
       label <- if (size == 60L) "Full1" else if (method == "inductive") "Inductive1" else "part3"
       broken <- workflows::update_model(base, parsnip::set_engine(spec, "reference", fail_size = size))
-      error(generics::fit(calibrated_workflow(broken, "truth", method = method, classification = classification,
+      expect_error_text(generics::fit(calibrated_workflow(broken, "truth", method = method, classification = classification,
         prediction_model = "full", splits = plan), data), paste(label, "base workflow training: "))
       for (output in c("missing", "duplicate", "unknown", "nonfinite", "range", "sum", "rows")) {
         broken <- workflows::update_model(base, parsnip::set_engine(spec, "reference", bad_size = size, output = output))
-        error(generics::fit(calibrated_workflow(broken, "truth", method = method, classification = classification,
+        expect_error_text(generics::fit(calibrated_workflow(broken, "truth", method = method, classification = classification,
           prediction_model = "full", splits = plan), data), paste(label, if (output == "rows")
             "base workflow probability prediction returned " else "base workflow must return finite probabilities for original classes "))
       }
@@ -317,7 +308,7 @@ testthat::test_that("full multiclass transfer accepts probability sums within th
       prediction_model = "full", splits = plan), data)
     state <- workflows::extract_fit_engine(fit)
     d <- venn_abers_details(fit, new)
-    close(as.matrix(d$prediction), reference(state, probability(state$models$Full1, new), classification,
+    expect_close(as.matrix(d$prediction), reference(state, probability(state$models$Full1, new), classification,
       NULL, "log", d$details)$prediction)
   }
   testthat::expect_true(TRUE)
@@ -395,7 +386,7 @@ testthat::test_that("outer full multiclass fits learn from their analysis rows o
           identical(as.vector(engine$y), as.vector(local$truth)), identical(names(state$models), "Full1"))
         rows <- checked$predictions$id == outer$id[i] & checked$predictions$id2 == outer$id2[i]
         direct <- predict(fits[[i]], held, type = "prob")
-        close(as.matrix(checked$predictions[rows, names(direct)]), as.matrix(direct))
+        expect_close(as.matrix(checked$predictions[rows, names(direct)]), as.matrix(direct))
         p <- make_plan(local, method, lapply(state$folds, `[[`, "assessment"))
         if (method == "cross") p$id <- names(state$folds)
         p
@@ -422,7 +413,7 @@ testthat::test_that("outer full multiclass fits learn from their analysis rows o
           x[is.na(x)] <- median(x, na.rm = TRUE)
           stopifnot(identical(engine$x$id, local$id[f$analysis]),
             identical(as.vector(engine$y), as.vector(local$truth[f$analysis])))
-          close(engine$x$x, (x - mean(x)) / sd(x))
+          expect_close(engine$x$x, (x - mean(x)) / sd(x))
         }
       }
     }
@@ -490,7 +481,7 @@ testthat::test_that("incomplete outer multiclass evaluations never pass the comp
         if (change == "metric") bad$.metrics[[1L]] <- bad$.metrics[[1L]][-1L, ]
         if (change == "repeat") bad$id2[1L] <- "wrong"
         if (change == "truth") bad$.predictions[[1L]]$truth[1L] <- NA
-        error(check(bad, outer, classification = classification), outer_audit_rejection[[change]])
+        expect_error_text(check(bad, outer, classification = classification), outer_audit_rejection[[change]])
       }
       fail_metric <- yardstick::new_prob_metric(function(data, ...) stop("metric failed"), direction = "minimize")
       bad <- suppressWarnings(tune::fit_resamples(model, outer,
@@ -506,7 +497,7 @@ testthat::test_that("incomplete outer multiclass evaluations never pass the comp
           prediction_model = "full", splits = ordered)
         bad <- suppressWarnings(tune::fit_resamples(bad_model, partial, metrics = scoring, control = control))
         stopifnot(nrow(tune::collect_notes(bad)) == length(sizes))
-        error(check(bad, partial, classification = classification), "nrow(notes) == 0L")
+        expect_error_text(check(bad, partial, classification = classification), "nrow(notes) == 0L")
       }
   }
   testthat::expect_true(TRUE)

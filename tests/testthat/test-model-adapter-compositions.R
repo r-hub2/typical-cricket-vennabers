@@ -77,6 +77,7 @@ testthat::test_that("adapter postprocessing keeps its B/P roles and inner ensemb
   lm <- list(adapter = e$lm_adapter, native = parsnip::linear_reg(engine = "lm"), data = numeric)
   cases <- list(
     list(glm, list(method = "sigmoid", sigmoid_input = "probability"), "inductive"),
+    list(glm, list(method = "sigmoid", sigmoid_input = "probability_logit"), "cross"),
     list(glm, list(method = "tailor_logistic"), "cross"),
     list(multinom, list(method = "tailor_multinomial"), "inductive"),
     list(lm, list(method = "tailor_linear"), "cross"),

@@ -7,12 +7,6 @@ testthat::test_that("frozen-processes", {
     path <- tempfile(fileext = ".rds")
     on.exit(unlink(path), add = TRUE)
     prefix <- paste0('post <- ', post)
-    guards <- c(
-      'trace("glm.fit", where = asNamespace("stats"), tracer = quote(stop("Unexpected model learning")), print = FALSE)',
-      'trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected workflow learning")), print = FALSE)',
-      'trace("prep.recipe", where = asNamespace("recipes"), tracer = quote(stop("Unexpected recipe learning")), print = FALSE)',
-      'if (post) trace("fit.tailor", where = asNamespace("tailor"), tracer = quote(stop("Unexpected postprocessor learning")), print = FALSE)'
-    )
     outputs <- c(
       'outputs <- function(fit, new) lapply(c("log", "brier"), function(loss) list(prob = predict(fit, new, loss = loss), class = predict(fit, new, type = "class", loss = loss), details = venn_abers_details(fit, new, loss = loss)))'
     )
@@ -24,7 +18,7 @@ testthat::test_that("frozen-processes", {
       'base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ ., d[1:80, ]) |> recipes::step_impute_median(x) |> recipes::step_normalize(recipes::all_numeric_predictors())) |> workflows::add_model(parsnip::logistic_reg(engine = "glm"))',
       'if (post) base <- workflows::add_tailor(base, tailor::tailor() |> tailor::adjust_probability_calibration(method = "logistic", smooth = FALSE))',
       'frozen <- if (post) generics::fit(base, d[1:80, ], data_calibration = d[81:120, ]) else generics::fit(base, d[1:80, ])',
-      guards,
+      'block_calls(c(workflows = "fit.workflow", recipes = "prep.recipe", stats = "glm.fit", if (post) c(tailor = "fit.tailor")))',
       'fit <- calibrate_workflow(frozen, d[121:200, ], "truth", loss = "brier", event_level = "second", precision = 2)',
       'stopifnot(identical(fit$models[[1L]], frozen), all(c("R", "vennabers", "stats", "recipes", "workflows") %in% names(fit$versions)))',
       'if (post) stopifnot(all(c("tailor", "probably") %in% names(fit$versions)))',
@@ -32,8 +26,9 @@ testthat::test_that("frozen-processes", {
       'new <- d[201:240, c("x", "z")]', outputs,
       paste0('saveRDS(list(fit = fit, new = new, expected = outputs(fit, new), empty = outputs(fit, new[0, ]), single = outputs(fit, new[1, , drop = FALSE])), ', deparse(path), ')')
     ))
-    run_vennabers_process(c(prefix, guards, outputs,
-      'trace("venn_abers", where = asNamespace("vennabers"), tracer = quote(stop("Unexpected calibration learning")), print = FALSE)',
+    run_vennabers_process(c(prefix, outputs,
+      'block_calls(c(workflows = "fit.workflow", recipes = "prep.recipe", stats = "glm.fit", if (post) c(tailor = "fit.tailor"),',
+      '  vennabers = "venn_abers"))',
       paste0('saved <- readRDS(', deparse(path), ')'),
       'stopifnot(identical(saved$expected, outputs(saved$fit, saved$new)), identical(saved$empty, outputs(saved$fit, saved$new[0, ])), identical(saved$single, outputs(saved$fit, saved$new[1, , drop = FALSE])))',
       'stopifnot(saved$fit$loss == "brier", saved$fit$event_class == "no", saved$fit$parameters$effective$precision == 2)'

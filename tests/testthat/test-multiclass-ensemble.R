@@ -28,11 +28,6 @@ testthat::test_that("shared ensembles average vectors before binary VA and multi
     unseen <- ensemble_multiclass_unseen(d)
     classes <- levels(d$truth)
     method <- if (k == 2L) "logistic" else "multinomial"
-    probability <- function(model, data) {
-      p <- as.matrix(predict(model, data, type = "prob")[paste0(".pred_", classes)])
-      colnames(p) <- classes
-      p
-    }
     for (va in c("inductive", "cross")) for (classification in c("ovo", "ovr")) for (precision in list(NULL, 0L, 2L)) {
       fit <- generics::fit(calibrated_workflow(base, "truth", method = va, classification = classification,
         precision = precision, seed = 24,
@@ -59,9 +54,9 @@ testthat::test_that("shared ensembles average vectors before binary VA and multi
           ref <- generics::fit(workflows::add_tailor(base, tailor::tailor() |>
             tailor::adjust_probability_calibration(method = method, smooth = FALSE)),
             d[p$B, ], data_calibration = d[p$P, ])
-          calibration[[j]] <- probability(ref, d[p$C, ])
-          predictions[[j]] <- probability(ref, unseen)
-          testthat::expect_lte(max(abs(predictions[[j]] - probability(ensemble$models[[j]], unseen))), 1e-10)
+          calibration[[j]] <- probability_matrix(ref, d[p$C, ], classes)
+          predictions[[j]] <- probability_matrix(ref, unseen, classes)
+          testthat::expect_lte(max(abs(predictions[[j]] - probability_matrix(ensemble$models[[j]], unseen, classes))), 1e-10)
         }
         # Complete vectors, equal weights even though P sizes differ.
         held[[id]] <- Reduce(`+`, calibration) / 3
@@ -69,7 +64,7 @@ testthat::test_that("shared ensembles average vectors before binary VA and multi
         sizes <- vapply(plans, `[[`, 1L, "P_size")
         weighted <- Reduce(`+`, Map(`*`, predictions, sizes / sum(sizes)))
         testthat::expect_gt(max(abs(new[[id]] - weighted)), 1e-6)
-        testthat::expect_lte(max(abs(new[[id]] - probability(ensemble, unseen))), 1e-10)
+        testthat::expect_lte(max(abs(new[[id]] - probability_matrix(ensemble, unseen, classes))), 1e-10)
         testthat::expect_lte(max(abs(held[[id]] - state$calibration[[id]]$probability)), 1e-10)
         truth[[id]] <- d$truth[plans[[1]]$C]; ids[[id]] <- rep(id, length(truth[[id]]))
       }

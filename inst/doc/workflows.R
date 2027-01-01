@@ -103,12 +103,56 @@ stopifnot(identical(predict(frozen, new_data, type = "prob"),
                     predict(restored, new_data, type = "prob")))
 unlink(path)
 
+## ----tailor-step, eval=length(unavailable) == 0 && requireNamespace("tailor", quietly = TRUE)----
+post <- tailor::tailor() |>
+  adjust_venn_abers_probability() |>
+  tailor::adjust_probability_threshold(.4)
+stepped <- workflows::add_tailor(base, post) |>
+  generics::fit(development[1:120, ], data_calibration = development[121:200, ])
+stopifnot(identical(predict(stepped, new_data, type = "prob"),
+                    predict(frozen, new_data, type = "prob")))
+
 ## ----postprocessing-----------------------------------------------------------
 sigmoid_fit <- calibrated_workflow(base, "truth", seed = 42,
   postprocessing = list(method = "sigmoid", strategy = "holdout", prop = .3,
                         sigmoid_input = "probability")) |>
   generics::fit(development)
 head(predict(sigmoid_fit, new_data, type = "prob"))
+
+## ----case-weights-------------------------------------------------------------
+set.seed(61)
+rare <- data.frame(x = rnorm(4000))
+rare$truth <- factor(ifelse(runif(4000) < plogis(rare$x - 3), "yes", "no"),
+                     levels = c("yes", "no"))
+rare$cost <- hardhat::importance_weights(ifelse(rare$truth == "yes", 10, 1))
+rare_development <- rare[1:3000, ]
+rare_assessment <- rare[3001:4000, ]
+
+rare_base <- workflows::workflow() |>
+  workflows::add_formula(truth ~ x) |>
+  workflows::add_model(parsnip::logistic_reg(engine = "glm"))
+weighted_model <- rare_base |>
+  workflows::add_case_weights(cost) |>
+  generics::fit(rare_development)
+weighted_fit <- calibrated_workflow(rare_base, "truth", seed = 61) |>
+  workflows::add_case_weights(cost) |>
+  generics::fit(rare_development)
+workflows::extract_fit_engine(weighted_fit)
+
+## ----case-weights-decisions---------------------------------------------------
+event <- rare_assessment$truth == "yes"
+model_p <- predict(weighted_model, rare_assessment, type = "prob")$.pred_yes
+calibrated_p <- predict(weighted_fit, rare_assessment, type = "prob")$.pred_yes
+decisions <- function(p, threshold) {
+  c(mean_probability = mean(p), found = mean(p[event] >= threshold),
+    false_alarms = mean(p[!event] >= threshold))
+}
+round(rbind(
+  "weighted model, 0.5" = decisions(model_p, .5),
+  "calibrated, 0.5" = decisions(calibrated_p, .5),
+  "calibrated, 1/11" = decisions(calibrated_p, 1 / 11)
+), 3)
+mean(event)
 
 ## ----early-stopping, eval=FALSE-----------------------------------------------
 # spec <- parsnip::boost_tree(mode = "classification", trees = 100L, stop_iter = 10L) |>

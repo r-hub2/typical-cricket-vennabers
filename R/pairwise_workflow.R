@@ -2,7 +2,7 @@
 # rows, recipe-retargeted workflow and binary calibrator; shared phases do the
 # fitting and prediction, so this file only retargets recipes, builds pair
 # domains and couples pair points into class probabilities.
-.fit_pairwise <- function(base_workflow, data, state, tuning_plan) {
+.fit_pairwise <- function(base_workflow, data, state, tuning_plan, weights = NULL) {
   settings <- state$parameters$requested
   pairs <- utils::combn(state$class_levels, 2L, simplify = FALSE)
   ids <- paste0("pair_", seq_along(pairs))
@@ -24,20 +24,16 @@
     workflow <- base_workflow
     recipe <- workflows::extract_preprocessor(base_workflow)
     if (inherits(recipe, "recipe")) {
-      # recipes has no public ptype setter. Change only the outcome domain;
-      # retain all steps, roles and blueprint options, without pre-learning them.
-      recipe$template <- recipe$template[0L, , drop = FALSE]
-      recipe$template[[state$outcome]] <- local[[state$outcome]][0L]
-      if (!is.null(recipe$ptype)) recipe$ptype[[state$outcome]] <- local[[state$outcome]][0L]
-      workflow <- workflows::update_recipe(workflow, recipe,
-        blueprint = base_workflow$pre$actions$recipe$blueprint)
+      workflow <- workflows::update_recipe(workflow,
+        .recipe_with_outcome(recipe, state$outcome, local[[state$outcome]][0L]),
+        blueprint = .recipe_blueprint(base_workflow))
     }
     list(id = id, pair = pair, rows = rows, local = local, workflow = workflow,
       plan = if (is.function(pair_plans)) pair_plans else if (named) pair_plans[[id]] else NULL)
   })
   domains <- lapply(planned, function(entry) {
     pair <- entry$pair
-    list(data = entry$local, workflow = entry$workflow, plan = entry$plan, pair_id = entry$id,
+    list(data = entry$local, weights = weights[entry$rows], workflow = entry$workflow, plan = entry$plan, pair_id = entry$id,
       pair_rows = entry$rows, schema = state$schema,
       outcome = state$outcome, strata = settings$strata, classes = pair, event = pair[2L],
       y = entry$local[[state$outcome]], rows_word = "local pair rows",
@@ -49,6 +45,8 @@
     .fit_pairwise_grid_domains(data, domains, task, settings, tuning_plan)
   components <- stats::setNames(lapply(result$fitted, function(component) component), ids)
   state$pair_models <- components
+  # Only a weighted fit has this field.
+  if (!is.null(weights)) state$case_weights <- .case_weights_note(components, weights)
   # Sizes resolve on each pair's rows, so the resolved counts are named by pair ID.
   if (.inductive_sized(settings)) {
     roles <- c(training_size = "analysis", calibration_size = "assessment", unassigned_size = "unassigned")

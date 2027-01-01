@@ -46,10 +46,12 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
   }
   pre <- workflows::extract_preprocessor(fitted_workflow)
   .schema_binding(fitted_workflow, schema)
-  if (inherits(pre, "recipe")) .schema_binding(pre$template, schema)
+  if (inherits(pre, "recipe")) .schema_binding(.recipe_template(pre), schema)
   if (!is.null(schema)) {
-    learned_columns <- if (inherits(pre, "recipe")) pre$var_info$variable else
+    learned_columns <- if (inherits(pre, "recipe")) .recipe_variables(pre)$variable else
       c(names(mold$blueprint$ptypes$predictors), names(targets))
+    # A recipe also knows the weights of its own fit, which are no part of the schema.
+    learned_columns <- setdiff(learned_columns, setdiff(.recipe_weight_column(fitted_workflow), schema$columns))
     if (!identical(mode, schema$mode) || !setequal(learned_columns, unname(schema$columns)) ||
         !identical(classes, if (!regression) unname(schema$classes) else NULL) ||
         !identical(is.ordered(targets[[outcome]]), schema$ordered)) {
@@ -64,6 +66,7 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
   post <- tryCatch(workflows::extract_postprocessor(fitted_workflow), error = function(e) NULL)
   if (!is.null(post)) {
     .frozen_tailor_adjustments(post)
+    .load_frozen_tailor(fitted_workflow, "Frozen workflow postprocessor")
     post <- workflows::extract_postprocessor(fitted_workflow, estimated = TRUE)
     if (nrow(generics::tidy(post)) && !tailor::tailor_fully_trained(post)) {
       stop("Frozen workflow postprocessor must be fully trained.", call. = FALSE)
@@ -85,7 +88,10 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
                           # on the same `sources` contract as matched/full calibrated_workflow() fits.
                           sources = c(Inductive1 = "Inductive1")),
                      class = c("vennabers_frozen", "vennabers_fit"))
-  if (is.data.frame(data_calibration)) .reject_missing_outcome(data_calibration[[outcome]], outcome)
+  if (is.data.frame(data_calibration)) {
+    .refuse_calibration_counts(data_calibration)
+    .reject_missing_outcome(data_calibration[[outcome]], outcome)
+  }
   input <- .frozen_data(state, data_calibration, "calibration")
   if (!nrow(input)) stop("Frozen calibration data must be nonempty.", call. = FALSE)
   truth <- data_calibration[[outcome]]
@@ -122,6 +128,10 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
   state$columns <- c(state$predictors, outcome)
   if (!all(usable)) .warn_dropped(which(!usable), nrow(input))
   state$calibration_size <- sum(usable)
+  # Only calibration data with such a column leave this field. A workflow may
+  # have learned the column as an ordinary predictor; then it has its effect.
+  ignored <- setdiff(.weight_class_columns(data_calibration), state$predictors)
+  if (length(ignored)) state$case_weights <- list(ignored = ignored)
   packages <- unique(c("vennabers", names(.integration_versions), generics::required_pkgs(fitted_workflow)))
   state$versions <- c(R = as.character(getRversion()),
                       vapply(packages, function(p) as.character(utils::packageVersion(p)), ""))
@@ -132,7 +142,12 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
 # acts on that output would be silently lost. Calibration adjustments only shape
 # the score Venn-Abers calibrates and are kept; every other adjustment is refused.
 .frozen_tailor_adjustments <- function(post) {
-  kinds <- vapply(post$adjustments, function(step) class(step)[1L], "")
+  kinds <- vapply(.tailor_layout(post)$adjustments, function(step) class(step)[1L], "")
+  own <- intersect(kinds, names(.venn_abers_steps))
+  if (length(own)) {
+    stop("Frozen workflow is already Venn-Abers calibrated: its postprocessor contains ", .venn_abers_steps[[own]], ". ",
+         "Use its predictions as they are, or fit the workflow without this step before calibrate_workflow().", call. = FALSE)
+  }
   refused <- unique(kinds[!kinds %in% c("probability_calibration", "numeric_calibration")])
   if (!length(refused)) return(invisible())
   known <- c(probability_threshold = "adjust_probability_threshold()",
@@ -146,16 +161,25 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
        "Only adjust_probability_calibration() and adjust_numeric_calibration() are kept.", call. = FALSE)
 }
 
+# readRDS() restores a Tailor without loading tailor, and then the generics
+# predict() and tidy() find no method for it.
+.load_frozen_tailor <- function(workflow, user) {
+  post <- tryCatch(workflows::extract_postprocessor(workflow), error = function(e) NULL)
+  if (!is.null(post)) .require_optional(.tailor_versions["tailor"], user)
+}
+
 .frozen_data <- function(object, data, stage = "prediction") {
   .schema_binding(data, object$schema)
+  weights <- character()
   if (!is.null(object$schema)) {
+    if (is.data.frame(data)) weights <- setdiff(.weight_class_columns(data), object$schema$columns)
     # Match incoming levels by identity; the learned schema still fixes their order.
     if (is.data.frame(data) && object$outcome %in% names(data) &&
         is.factor(data[[object$outcome]]) && setequal(levels(data[[object$outcome]]), object$class_levels)) {
       data[[object$outcome]] <- factor(data[[object$outcome]], levels = object$class_levels,
                                        ordered = object$schema$ordered)
     }
-    .schema_encoded_data(data, object$schema, truth = stage == "calibration")
+    .schema_encoded_data(data, object$schema, truth = stage == "calibration", weights = weights)
   }
   if (!is.data.frame(data)) stop("Frozen ", stage, " data must be a data frame.", call. = FALSE)
   if (ncol(data)) .validate_names(names(data), paste("frozen", stage, "input column"))
@@ -163,8 +187,9 @@ calibrate_workflow <- function(fitted_workflow, data_calibration, outcome, ...,
   absent <- setdiff(required, names(data))
   if (length(absent)) stop("Frozen ", stage, " is missing original column ",
                            sQuote(absent[1L]), ".", call. = FALSE)
-  # Keep raw inputs, including additional recipe roles; only the truth is separated.
-  data[setdiff(names(data), object$outcome)]
+  # Keep raw inputs, including additional recipe roles. Only the truth is
+  # separated, and weights that a schema does not know.
+  data[setdiff(names(data), c(object$outcome, weights))]
 }
 
 #' @export
@@ -174,6 +199,11 @@ print.vennabers_frozen <- function(x, ...) {
   cat("Base fits:", 0L, "\n")
   cat("Models per nonempty prediction:", length(x$models), "\n")
   cat("Calibration rows:", x$calibration_size, "(new data; only the calibrator learned)", "\n")
+  if (length(x$case_weights$ignored)) {
+    cat("case weights: column", if (length(x$case_weights$ignored) > 1L) "s", " ",
+        paste(sQuote(x$case_weights$ignored), collapse = ", "),
+        " of the calibration data ignored; calibrated for rows as sampled\n", sep = "")
+  }
   for (id in names(x$sources)) cat(" ", id, "->", x$sources[[id]], "\n")
   invisible(x)
 }

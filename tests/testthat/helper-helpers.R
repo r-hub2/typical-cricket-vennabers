@@ -3,7 +3,8 @@
 # engine therefore names rlang::exec() and holds the two functions as arguments.
 # A model that exists already is extended, and an engine registered before is
 # replaced, so a test file can run again in the same session.
-register_reference_engine <- function(model, mode, fit, predict, type, engine = "reference") {
+# With `weights`, parsnip passes case weights to the argument `weights` of `fit`.
+register_reference_engine <- function(model, mode, fit, predict, type, engine = "reference", weights = FALSE) {
   if (!model %in% parsnip::get_from_env("models")) parsnip::set_new_model(model)
   parsnip::set_model_mode(model, mode)
   parsnip::set_model_engine(model, mode, engine)
@@ -13,7 +14,7 @@ register_reference_engine <- function(model, mode, fit, predict, type, engine = 
   }
   exec <- c(pkg = "rlang", fun = "exec")
   parsnip::set_fit(model, mode, engine,
-    list(interface = "data.frame", protect = c("x", "y"), func = exec, defaults = list(.fn = fit)))
+    list(interface = "data.frame", protect = c("x", "y", if (weights) "weights"), func = exec, defaults = list(.fn = fit)))
   parsnip::set_encoding(model, mode, engine,
     list(predictor_indicators = "none", compute_intercept = FALSE, remove_intercept = FALSE, allow_sparse_x = FALSE))
   parsnip::set_pred(model, mode, engine, type,
@@ -52,28 +53,14 @@ pairwise_reference <- function(model = "va_pair_reference") {
     local$truth <- factor(local$truth, levels = pair)
     local
   }), paste0("pair_", seq_len(choose(nlevels(data$truth), 2))))
-  couple <- function(q, classes) {
-    pairs <- combn(classes, 2, simplify = FALSE)
-    p <- vapply(classes, function(cl) {
-      relevant <- which(vapply(pairs, function(pair) cl %in% pair, logical(1)))
-      odds <- lapply(relevant, function(j) {
-        prob <- if (cl == pairs[[j]][2L]) q[, j] else 1 - q[, j]
-        (1 - prob) / prob
-      })
-      1 / (1 + Reduce(`+`, odds))
-    }, numeric(nrow(q)))
-    p <- matrix(p, nrow(q), length(classes))
-    p / rowSums(p)
-  }
   list(audit = audit, pair_fit = pair_fit, pair_prob = pair_prob, spec = spec,
-       make_base = make_base, pair_data = pair_data, couple = couple)
+       make_base = make_base, pair_data = pair_data)
 }
 
 # Fresh-process script lines for a script holding `s$replay` and `s$snapshot`:
 # two multisession workers, each a process other than the script's own, must
 # rebuild the saved outer evaluation (or a sequential run of it) and every state.
-worker_replay <- function(metrics, packages, untraced) c(
-  sprintf('untrace("%s", where = asNamespace("%s"))', untraced, names(untraced)),
+worker_replay <- function(metrics, packages) c(
   'Sys.setenv(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1")',
   'r <- s$replay',
   paste0('control <- function(extract) tune::control_resamples(save_pred = TRUE, extract = extract, parallel_over = "resamples", pkgs = ',
@@ -148,12 +135,56 @@ vennabers_test_library <- function() {
   normalizePath(test_library, winslash = "/")
 }
 
+# Makes every later call of the functions in `calls` stop with an error, for
+# example c(workflows = "fit.workflow", stats = "optim"), and returns the
+# function that lifts the block. It works in the test session and in the code
+# of run_vennabers_process(). A name must be the function that really runs:
+# workflows fit regression calibrators with .venn_abers_regression(), not with
+# the exported venn_abers_regression().
+# trace() alone would miss an S3 method that was dispatched before, so a method
+# is also registered again. A package that is not loaded yet stays so. Its
+# functions are blocked when it loads, because loading registers its methods anew.
+# A caller that catches errors can still hide the stop: vennabers' Bayes search
+# records it as a failed step, and probably tries smooth fits with try().
+block_calls <- function(calls) {
+  packages <- unique(names(calls))
+  if (!length(packages) || !all(nzchar(packages))) stop("`calls` must name the package of each function.", call. = FALSE)
+  for (i in seq_along(calls)) {
+    # Reads the names from the installed package, without loading it.
+    known <- if (isNamespaceLoaded(names(calls)[i])) ls(asNamespace(names(calls)[i]), all.names = TRUE) else
+      names(readRDS(system.file("R", paste0(names(calls)[i], ".rdx"), package = names(calls)[i], mustWork = TRUE))$variables)
+    if (!calls[[i]] %in% known) stop(names(calls)[i], " has no function ", calls[[i]], call. = FALSE)
+  }
+  active <- TRUE
+  set <- function(package, block) {
+    namespace <- asNamespace(package)
+    methods <- getNamespaceInfo(namespace, "S3methods")
+    for (name in calls[names(calls) == package]) {
+      suppressMessages(if (block) {
+        message <- paste0("Blocked call of ", package, "::", name, "()")
+        trace(name, where = namespace, tracer = bquote(stop(.(message), call. = FALSE)), print = FALSE)
+      } else untrace(name, where = namespace))
+      method <- methods[methods[, 3L] == name, , drop = FALSE]
+      if (nrow(method)) registerS3method(method[1L, 1L], method[1L, 2L], name, envir = namespace)
+    }
+  }
+  for (package in packages) local({
+    package <- package
+    if (isNamespaceLoaded(package)) set(package, TRUE) else
+      setHook(packageEvent(package, "onLoad"), function(...) if (active) set(package, TRUE))
+  })
+  invisible(function() {
+    if (active) for (package in packages) if (isNamespaceLoaded(package)) set(package, FALSE)
+    active <<- FALSE
+  })
+}
+
 # Runs `code` in a fresh `Rscript --vanilla` that puts vennabers_test_library()
 # ahead of `libraries`, stops unless vennabers resolves to the copy under test
-# there, and attaches it unless `attach = FALSE`. Future multisession workers
-# inherit these library paths. `args` reach commandArgs(TRUE). Expects exit
-# status 0, reporting `info` and the process output otherwise; returns the
-# output lines invisibly.
+# there, and attaches it unless `attach = FALSE`. `code` can call
+# block_calls(). Future multisession workers inherit these library paths.
+# `args` reach commandArgs(TRUE). Expects exit status 0, reporting `info` and
+# the process output otherwise; returns the output lines invisibly.
 run_vennabers_process <- function(code, args = character(), libraries = .libPaths(), attach = TRUE, info = NULL) {
   test_library <- vennabers_test_library()
   version <- format(packageVersion("vennabers", lib.loc = test_library))
@@ -170,6 +201,7 @@ run_vennabers_process <- function(code, args = character(), libraries = .libPath
     "}",
     "rm(found)",
     if (attach) "library(vennabers)",
+    paste0("block_calls <- ", paste(deparse(block_calls), collapse = "\n")),
     code), script)
   status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script), shQuote(args)),
     stdout = log, stderr = log)
@@ -179,13 +211,14 @@ run_vennabers_process <- function(code, args = character(), libraries = .libPath
   invisible(output)
 }
 
-# Environment of an example shipped in inst/examples. Running one can take many
-# seconds, so the blocks of a test file share a single run of it.
+# Environment of an example shipped in inst/examples, run below the global
+# environment as a user would. Running one can take many seconds, so the blocks
+# of a test file share a single run of it.
 shipped_example <- local({
   loaded <- list()
   function(file) {
     if (is.null(loaded[[file]])) {
-      example <- new.env()
+      example <- new.env(parent = globalenv())
       sys.source(system.file("examples", file, package = "vennabers"), example)
       loaded[[file]] <<- example
     }

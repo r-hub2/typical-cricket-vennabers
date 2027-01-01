@@ -15,7 +15,9 @@ model_adapter(mode, fit, predict)
 data frame of the predictors after the workflow's preprocessing, for the local
 training rows only. \code{y} is the matching outcome: a factor with all stored
 levels for classification, or a numeric vector for regression. Return any
-object that holds everything \code{predict} needs.}
+object that holds everything \code{predict} needs. To use case weights, give
+the function a third argument: \code{function(x, y, weights = NULL)}. See
+\sQuote{Case weights}.}
 \item{predict}{A \code{function(object, new_data)}. \code{object} is the value
 returned by \code{fit}. \code{new_data} is a base data frame with the same
 preprocessing applied. For classification, return a numeric matrix with one
@@ -26,7 +28,9 @@ regression, return a plain numeric vector with one finite value per row.
 Return \code{NA} for a row that the model cannot predict.}
 }
 \value{An unfitted \code{parsnip} model specification of class
-\code{vennabers_adapter} with engine \code{"callbacks"}. Add it to a workflow
+\code{vennabers_adapter} with engine \code{"callbacks"}, or
+\code{"callbacks_with_weights"} if \code{fit} has an argument \code{weights}.
+Add it to a workflow
 with \code{workflows::add_model()}. After fitting,
 \code{workflows::extract_fit_engine()} returns a \code{vennabers_adapter_fit}
 whose \code{state} element is the object your \code{fit} returned.}
@@ -58,11 +62,31 @@ method and convergence rules.
 recipe parameters, each local search fitting fresh callbacks.
 }
 
-The callbacks receive no case weights, additional data or tuning parameters.
+The callbacks receive no additional data or tuning parameters.
 Bind fixed model options inside the functions. An adapter has no \code{tune()}
 parameters: a search grid column for it is rejected, and so is
 \code{update()} with any argument. \code{postprocessing$sigmoid_input = "glm_link"}
 requires the native GLM engine, also when a callback calls \code{stats::glm()}.
+}
+\section{Case weights}{
+Declare the weights as for every other engine, with
+\code{workflows::add_case_weights()} on the calibrated workflow; see
+\sQuote{Case weights} in \code{\link{calibrated_workflow}}. A \code{fit} with an
+argument named \code{weights} then receives a plain numeric vector with one
+weight per row of \code{x}, in each local fit the weights of its own rows.
+Weights may be zero. The vector has no weight class, so it can go straight into
+a model function. What the weights do is up to your function: the package cannot
+check that it uses them.
+
+A weighted \code{fit()} stops if \code{fit} has no argument \code{weights}, before
+any callback runs. \code{...} does not count, because a function could take the
+weights there without using them. The error comes at \code{fit()} and not from
+\code{model_adapter()}, because the weights are declared later. In a workflow
+without \code{calibrated_workflow()} parsnip stops instead, in its own words.
+
+Without case weights \code{fit} is called with \code{x} and \code{y} only, so
+\code{weights} needs a default such as \code{NULL} if the function should serve
+both cases. A \code{function(x, y)} works as before.
 }
 \section{Predictions and errors}{
 Class probability columns are aligned to the stored class order by name, never

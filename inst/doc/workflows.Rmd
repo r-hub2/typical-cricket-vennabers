@@ -34,6 +34,8 @@ model has already been trained:
 |:---------------|:---------|:---------------|
 | Unfitted tidymodels workflow | `calibrated_workflow()` followed by `generics::fit()` | Local recipes, models and Inductive or Cross calibrators |
 | Already fitted workflow | `calibrate_workflow()` | An Inductive calibrator on new calibration data |
+| Workflow with a tailor postprocessor | `adjust_venn_abers_probability()` or `adjust_venn_abers_numeric()` | An Inductive calibrator as a step of the tailor |
+| Data frame of predictions, with probably | `cal_estimate_venn_abers()` | An Inductive calibrator that `probably::cal_apply()` applies |
 
 These optional interfaces require `parsnip`, `workflows`, `hardhat`, `rsample`,
 `recipes`, `rlang`, `tibble`, `withr`, `generics` and `tidyselect`, at the minimum
@@ -52,7 +54,9 @@ Then continue with the task you need:
 - [Multiclass training](#multiclass-calibration-method-versus-model-training) or
   [regression](#regression-workflows)
 - [Calibrating an already fitted model](#frozen-workflows-calibrate-without-retraining)
+- [Calibrating in a tailor or with probably](#venn-abers-in-a-tailor-or-with-probably)
 - [Learning a postprocessor](#learning-a-postprocessor-before-venn-abers)
+- [Case weights and rare classes](#case-weights-and-rare-classes)
 - [Fixed engine options and early stopping](#engine-options-and-model-internal-validation)
 - Your own fit and predict functions as the model: `?model_adapter` and the
   installed example `model-adapter.R`
@@ -265,6 +269,45 @@ In a new R process, load `vennabers`, `workflows` and the required engine
 packages. Pure R engines such as this GLM support this round trip; engines
 holding external resources retain their own serialization requirements.
 
+## Venn-Abers in a tailor or with probably
+
+If your workflow already has a tailor postprocessor, Venn-Abers can be one of its
+steps. The step learns on the rows of `data_calibration`, which must not have
+trained the model:
+
+```{r tailor-step, eval=length(unavailable) == 0 && requireNamespace("tailor", quietly = TRUE)}
+post <- tailor::tailor() |>
+  adjust_venn_abers_probability() |>
+  tailor::adjust_probability_threshold(.4)
+stepped <- workflows::add_tailor(base, post) |>
+  generics::fit(development[1:120, ], data_calibration = development[121:200, ])
+stopifnot(identical(predict(stepped, new_data, type = "prob"),
+                    predict(frozen, new_data, type = "prob")))
+```
+
+The probabilities are those of `calibrate_workflow()` above, because the model and
+the calibration rows are the same. The later threshold acts on the calibrated
+probability. `adjust_venn_abers_numeric()` does the same for a regression, and
+`cal_estimate_venn_abers()` for a data frame of predictions that
+`probably::cal_apply()` calibrates.
+
+A tailor sees predictions and never the model, so these three functions are
+Inductive only. Choose `calibrated_workflow()` for Cross calibration, a full
+prediction model or tuning of the calibration. Keep in mind:
+
+- **Small calibration sets under tune.** In resampling, tune holds the calibration
+  rows back from each analysis set. With ten folds these are about 9% of the data.
+- **Bounds.** `bounds = TRUE` adds the two Venn-Abers probabilities of a binary
+  event. They are not a confidence interval, and their columns make the
+  probabilities that tune 2.1.0 summarizes over resamples wrong; see
+  `?adjust_venn_abers_probability`.
+- **Calibrate once.** `calibrate_workflow()` refuses a workflow that contains one of
+  the steps. The other combinations calibrate twice without a message: a step added
+  to a `calibrated_workflow()`, and `calibrate_workflow()` on the fit of one.
+
+The installed example `tailor-venn-abers.R` runs all three functions and compares
+them with the uncalibrated model.
+
 ## Learning a postprocessor before Venn-Abers
 
 Trainable workflows can learn an additional postprocessor. The local model
@@ -281,7 +324,8 @@ head(predict(sigmoid_fit, new_data, type = "prob"))
 
 Here `prop` reserves 30% of the local training domain for P, not 30% of the
 entire development data. Sigmoid supports binary and pairwise OvO workflows;
-`sigmoid_input = "glm_link"` selects binomial GLM logit inputs instead.
+`sigmoid_input = "probability_logit"` learns on the logit of the same probability,
+and `sigmoid_input = "glm_link"` on the linear predictor of a binomial GLM.
 
 Other fixed methods are `tailor_logistic` (binary, pairwise OvO or shared
 two-class models), `tailor_multinomial` (shared OvO/OvR with at least three
@@ -294,6 +338,85 @@ With `strategy = "ensemble", v = 3`, omit `prop`: three complete B/P pairs are
 retained and their finished predictions are averaged before VA calibration.
 Full-model mode trains an additional complete B/P composition. See
 `?workflow_postprocessing` for supported combinations and diagnostics.
+
+## Case weights and rare classes
+
+A case weight says how strongly a row influences the fits of the preprocessing and
+the base model. Declare the weights on the calibrated workflow, as
+`hardhat::importance_weights()`. The split and the calibrator count every row once.
+Here a missed "yes" costs ten times as much as a false alarm:
+
+```{r case-weights}
+set.seed(61)
+rare <- data.frame(x = rnorm(4000))
+rare$truth <- factor(ifelse(runif(4000) < plogis(rare$x - 3), "yes", "no"),
+                     levels = c("yes", "no"))
+rare$cost <- hardhat::importance_weights(ifelse(rare$truth == "yes", 10, 1))
+rare_development <- rare[1:3000, ]
+rare_assessment <- rare[3001:4000, ]
+
+rare_base <- workflows::workflow() |>
+  workflows::add_formula(truth ~ x) |>
+  workflows::add_model(parsnip::logistic_reg(engine = "glm"))
+weighted_model <- rare_base |>
+  workflows::add_case_weights(cost) |>
+  generics::fit(rare_development)
+weighted_fit <- calibrated_workflow(rare_base, "truth", seed = 61) |>
+  workflows::add_case_weights(cost) |>
+  generics::fit(rare_development)
+workflows::extract_fit_engine(weighted_fit)
+```
+
+The warning comes from rsample, because fewer than 10% of the rows are "yes".
+vennabers stratifies by class and never pools a rare class with another.
+
+The weights raise the probabilities of the model, and the calibration takes that
+back, because it learns how often "yes" occurs in the calibration rows:
+
+```{r case-weights-decisions}
+event <- rare_assessment$truth == "yes"
+model_p <- predict(weighted_model, rare_assessment, type = "prob")$.pred_yes
+calibrated_p <- predict(weighted_fit, rare_assessment, type = "prob")$.pred_yes
+decisions <- function(p, threshold) {
+  c(mean_probability = mean(p), found = mean(p[event] >= threshold),
+    false_alarms = mean(p[!event] >= threshold))
+}
+round(rbind(
+  "weighted model, 0.5" = decisions(model_p, .5),
+  "calibrated, 0.5" = decisions(calibrated_p, .5),
+  "calibrated, 1/11" = decisions(calibrated_p, 1 / 11)
+), 3)
+mean(event)
+```
+
+At 0.5 the calibrated fit finds almost no "yes", as it would without weights.
+With calibrated probabilities the costs belong in the threshold: at a cost ratio
+of 10 to 1, "yes" is the cheaper decision from a probability of 1/11 on. A tailor
+with `tailor::adjust_probability_threshold()`, added to the calibrated workflow,
+makes `predict()` use such a threshold.
+
+Rules for weights and rare classes:
+
+- **Population.** The probabilities refer to cases that are sampled like the
+  calibration rows. Survey weights, or weights that undo a case-control design, do
+  not turn them into probabilities for the population.
+- **Origin.** Take weights from costs, from the design or from other data. Do not
+  compute them from the outcomes of the calibration rows. Class frequencies of all
+  fit data include those rows.
+- **Counts.** Expand a table of counts to one row per observation. The calibrator
+  counts rows, so `hardhat::frequency_weights()` are an error here and in
+  `calibrate_workflow()`. The tailor steps and `cal_estimate_venn_abers()` cannot
+  see weights: there a table of counts gives wrong probabilities without an error.
+- **Oversampling.** Oversample with a recipe step such as
+  `themis::step_upsample()`, which changes only the training rows. Never copy rows
+  before `fit()`.
+- **Recipe steps.** Unsupervised steps such as `recipes::step_normalize()` ignore
+  importance weights. That is a rule of recipes.
+
+Unless all weights are whole numbers, `glm` warns "non-integer #successes in a
+binomial glm!". It reads a weight as a number of trials. The coefficients are the
+weighted estimates all the same, so the warning can be ignored. `?calibrated_workflow`
+lists every fit that uses the weights and the values they may have.
 
 ## Engine options and model-internal validation
 
@@ -329,8 +452,18 @@ fitted <- calibrated_workflow(boosted, "truth", seed = 42) |>
 P trains only the postprocessor, and outer assessment rows never reach a fit.
 An invalid setting fails the whole fit with its fold, pair or B/P context.
 Internal validation is not an independent assessment of the procedure. No
-support is promised for observation weights, offsets or an external
-`eval_set`. The installed example `engine-options.R` runs fixed rpart options.
+support is promised for offsets or an external `eval_set`. Case weights are
+declared on the calibrated workflow; `?calibrated_workflow` lists the fits that
+use them. The installed example `engine-options.R` runs fixed rpart options.
+
+## Does the calibration help?
+
+Not always. A model that is already well calibrated can get worse, because the
+calibrator learns from few rows and the model loses them. For multiclass models of
+tabular data, independent evidence that Venn-Abers helps is weak; see
+`?adjust_venn_abers_probability`. Compare the calibrated with the uncalibrated
+workflow by a proper score, such as `log_loss()` or `brier_score()`, on rows that
+trained neither, or resample both on the same folds.
 
 ## Names, assessment and next steps
 

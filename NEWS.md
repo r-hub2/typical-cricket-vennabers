@@ -1,3 +1,139 @@
+# vennabers 1.2.0
+
+This release adds case weights for the base model of `calibrated_workflow()`
+and Venn-Abers calibration as a step of a tailor and as a calibration for
+probably. No argument or default changes: code written for 1.1.0 runs unchanged
+and gives the same results, except for `calibrate_workflow()` with a
+`hardhat::frequency_weights()` column in the calibration data, which is now an
+error (see "New errors"). Fits saved with 1.0.0 or 1.1.0 predict as before.
+
+## New features
+
+- `adjust_venn_abers_probability()` calibrates class probabilities as a step of
+  a tailor, for binary and multiclass outcomes (one-vs-one and one-vs-rest). It
+  works in `workflows::add_tailor()` and in tune, and its values are identical
+  to `venn_abers()` on the same predictions. It needs tailor, but not probably.
+  `calibrate_workflow()` refuses a workflow that already contains the step.
+- `adjust_venn_abers_numeric()` does the same for the numeric predictions of a
+  regression, with the options `m` and `epsilon` of `venn_abers_regression()` and
+  identical values. It always adds the bounds as `.pred_va_lower` and
+  `.pred_va_upper`, which `augment()` and `collect_predictions()` return.
+  `tailor::adjust_numeric_range()` may follow it and leaves the bounds unchanged.
+- `cal_estimate_venn_abers()` is the same calibration for probably. It learns
+  from a data frame of predictions, for binary, multiclass and numeric
+  outcomes, and `probably::cal_apply()` applies it with the values of the two
+  steps above. `truth` and `estimate` are selected as in the other
+  `cal_estimate_*()` functions. Grouped data, `.by`, tune results and
+  predictions of several configurations stop with an error. It needs probably,
+  but not tailor.
+- `calibrated_workflow() |> workflows::add_case_weights()` accepts
+  `hardhat::importance_weights()`, for Inductive and Cross fits of binary,
+  multiclass and regression outcomes, with pairwise training and with
+  `prediction_model = "full"`. The weights reach only the fits of the
+  preprocessing and the base model, each with the weights of its own rows. The
+  split stays the same and the Venn-Abers calibrator counts every row once,
+  which `print()` states. Weights may be zero, but every class needs a row with
+  positive weight in every base training set. A base recipe built from data with
+  a weight column works if the calibrated workflow names the same column.
+  With `postprocessing`, the base model learns with the weights of its rows B
+  and the postprocessor counts every row of P once. With a `schema`, the weight
+  column is added after `venn_abers_encode()` and is no part of the schema; new
+  data may have it or not. With `tuning`, every candidate of a Grid or Bayes
+  search learns with the weights of its own rows, and the selection metrics count
+  every assessment row once, as in tune. `frequency_weights()` and engines
+  without weight support stop with an error.
+- The `fit` function of a `model_adapter()` receives case weights as plain
+  numbers if it has an argument `weights`, as in
+  `function(x, y, weights = NULL)`. Without this argument a weighted `fit()`
+  stops; `...` does not count. A `function(x, y)` works unchanged in fits
+  without weights.
+- `print()` of a `calibrate_workflow()` fit names a
+  `hardhat::importance_weights()` column of the calibration data as ignored. It
+  had no effect on the calibrator before either.
+- Sigmoid postprocessing accepts a third input,
+  `sigmoid_input = "probability_logit"`. It gives the calibrator the logit of
+  the base workflow's probability instead of the probability itself, for every
+  workflow that `"probability"` accepts. Probabilities of exactly 0 and 1 are
+  valid: they are clipped by the double-precision machine epsilon first. This
+  matches `CalibratedClassifierCV(method = "sigmoid")` of scikit-learn from
+  1.10.0 on for classifiers with only `predict_proba`. `"probability"` and
+  `"glm_link"` give the same results as before, and `sigmoid_input` still has no
+  default.
+
+## Fewer errors
+
+- A `calibrate_workflow()` fit whose workflow contains a Tailor postprocessor
+  now predicts after `readRDS()` in a new R session without `library(tailor)`.
+  Before, `predict()` and `venn_abers_details()` stopped with "no applicable
+  method for 'predict' applied to an object of class "tailor"".
+  `calibrate_workflow()` failed in the same way on a fitted workflow restored
+  with `readRDS()`. If tailor is not installed, the error now names it.
+- `tune::finalize_workflow()` and `tune::fit_best()` work for a
+  `calibrated_workflow()`, also in a workflow set. They stopped with "need an
+  object with call component". `finalize_workflow()` returns the workflow
+  unchanged, because its own searches run inside `fit()`, and `fit_best()` gives
+  the same fit as `fit()` on the same rows.
+- A `glm` base model now fits and predicts when a row has a factor level that no
+  training row had. `fit()` and `predict()` stopped with "must return finite
+  probabilities", although the probabilities were finite: `predict.glm()` marks
+  such rows in an attribute, which the check took for an invalid value. One row
+  with a rare level in the calibration set was enough. The probabilities are those
+  of the base workflow, and R's warning about the rank-deficient fit remains.
+- `calibrate_workflow()` with a `schema` accepts a workflow whose recipe knows
+  the weight column of its own fit. The encoded calibration and prediction data
+  may contain a column of case weights, which is no part of the schema.
+
+## New errors
+
+- `calibrate_workflow()` stops if the calibration data have a
+  `hardhat::frequency_weights()` column. It used to ignore the counts, so that
+  every row of a count table weighed the same and the calibrated probabilities
+  were wrong. Expand the data to one row per observation. A workflow that was
+  trained with frequency weights is still accepted.
+
+## Performance
+
+- `venn_abers_details()` scores each source once for binary and regression
+  workflows and for pairwise multiclass workflows. It used to compute the
+  prediction and then score every source again for the detail rows.
+- `predict()` on a multiclass workflow with a shared model no longer builds
+  the detail table that only `venn_abers_details()` returns. No result
+  changes.
+- `fit()` with `tuning` checks the base workflow once and no longer again for
+  every candidate of a search. A joint Bayes search with pairwise training took
+  about a fifth less time. No result changes. If the base workflow of a finished
+  specification was replaced and has a `tune()` placeholder that no search
+  resolves, `fit()` now says so before the first fit, in every kind of search.
+
+## Compatibility with tidymodels
+
+- vennabers reads a few undocumented parts of tune, yardstick, workflows,
+  recipes, rsample, tailor, probably and parsnip. If a release changes one of
+  them, the call that needs it now stops and names the package, its version
+  and the missing element. Such a change could pass unnoticed before: a
+  frozen workflow could have lost a Tailor threshold that
+  `calibrate_workflow()` refuses, or report metrics could have vanished.
+- `calibrated_workflow()` no longer depends on the wording of a warning of
+  workflows to recognize a base workflow without case weights.
+
+## Documentation
+
+- `?calibrated_workflow` has a new section on choosing and interpreting case
+  weights: which population the probabilities describe, why class weights
+  hardly change decisions at 0.5 after calibration, where to oversample, and
+  what the warning of `glm` about non-integer successes means. The workflow
+  guide shows this for a rare class.
+- The workflow guide explains the tailor steps and `cal_estimate_venn_abers()`,
+  and the new example `tailor-venn-abers.R` runs them.
+- `?calibrated_workflow`, `?calibrate_workflow` and the pages of the new
+  functions now say that calibration can make a good model worse, and which
+  combinations calibrate twice without a message.
+- `?calibrated_workflow` now says what happens to a factor level that the fit
+  data did not have, and that `nearest_neighbor()` with kknn stops for rows with
+  missing predictors.
+- `PARITY.md` lists case weights as an R extension of their own. General fit
+  arguments and an external `eval_set` stay unsupported.
+
 # vennabers 1.1.0
 
 No function, argument or default changes: code written for 1.0.0 runs

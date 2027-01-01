@@ -56,13 +56,17 @@ calibrated_workflow <- function(workflow, outcome, ..., predictors = NULL,
          "e.g. `function(data) ", provider, "`, or use `postprocessing$",
          if (postprocessing$strategy == "holdout") "prop" else "v", "`.", call. = FALSE)
   }
-  mode <- .validate_base_workflow(workflow, outcome, classification, allow_tune = !is.null(tuning),
+  # With `tuning`, .validate_tuning() compares the placeholders with the searches.
+  mode <- .validate_base_workflow(workflow, outcome, classification, searched = if (is.null(tuning)) character(),
                                   postprocessing = postprocessing)
   if (!is.null(postprocessing)) workflow <- .postprocessing_workflow(workflow, postprocessing)
   if (!is.null(schema)) {
     if (!identical(mode, schema$mode)) stop("Base workflow mode must agree with `schema`.", call. = FALSE)
     pre <- workflows::extract_preprocessor(workflow)
-    if (inherits(pre, "recipe") && !is.null(pre$template)) .schema_encoded_data(pre$template, schema, truth = TRUE)
+    # No local copy of the template: the stored outcome selector keeps this frame.
+    if (inherits(pre, "recipe") && !is.null(.recipe_template(pre))) {
+      .schema_encoded_data(.recipe_template(pre), schema, truth = TRUE, weights = .recipe_weight_column(workflow))
+    }
   }
   regression <- mode == "regression"
   if ((regression || classification == "binary") && explicit[["model_training"]]) {
@@ -89,12 +93,18 @@ calibrated_workflow <- function(workflow, outcome, ..., predictors = NULL,
   spec <- parsnip::set_engine(spec, method, base_workflow = workflow,
                              outcome = outcome, parameters = list(requested = requested, explicit = explicit, schema = schema))
   selection <- if (!is.null(predictors)) predictors else if (!is.null(schema)) setdiff(unname(schema$columns), outcome) else quote(everything())
+  selected_outcome <- rlang::expr(.integration_select_outcome(!!outcome, !!classification, !!mode, !!schema))
+  # The stored call keeps its shape for every other base workflow.
+  recipe_weights <- .recipe_weight_column(workflow)
+  selected_outcome$recipe_weights <- recipe_weights
   carrier <- rlang::inject(workflows::add_variables(
-    workflows::workflow(), outcomes = .integration_select_outcome(!!outcome, !!classification, !!mode, !!schema), predictors = !!selection,
+    workflows::workflow(), outcomes = !!selected_outcome, predictors = !!selection,
     blueprint = hardhat::default_xy_blueprint(intercept = FALSE, allow_novel_levels = TRUE)))
   carrier <- workflows::add_model(carrier, spec)
-  # Check schema bindings before workflows::predict() discards input attributes.
-  if (!is.null(schema)) class(carrier) <- c("vennabers_workflow", class(carrier))
+  # The class checks schema bindings before workflows::predict() discards input
+  # attributes, and takes the weight column out where tune selects the outcome.
+  # Other specifications keep their stored shape.
+  if (!is.null(schema) || !is.null(recipe_weights)) class(carrier) <- c("vennabers_workflow", class(carrier))
   carrier
 }
 
@@ -208,39 +218,40 @@ calibrated_workflow <- function(workflow, outcome, ..., predictors = NULL,
 
 #' @export
 predict.vennabers_workflow <- function(object, new_data, ...) {
-  .schema_encoded_data(new_data, workflows::extract_fit_engine(object)$schema)
+  schema <- workflows::extract_fit_engine(object)$schema
+  if (!is.null(schema)) .schema_encoded_data(new_data, schema, weights = .case_weight_column(object, new_data))
   NextMethod()
 }
 
-.integration_select_outcome <- function(outcome, classification, mode, schema = NULL) {
+# At fit(), workflows takes the declared weight column out of the data before it
+# selects the outcome, so .integration_select_outcome() refuses one that is left.
+# tune selects the outcome in the complete data of a resample, before any fit.
+#' @exportS3Method tune::outcome_names
+outcome_names.vennabers_workflow <- function(x, data = NULL, ...) {
+  if (is.data.frame(data)) data[.case_weight_column(x, data)] <- NULL
+  NextMethod(data = data)
+}
+
+.integration_select_outcome <- function(outcome, classification, mode, schema = NULL, recipe_weights = NULL) {
   .validate_names(tidyselect::peek_vars(), "input column")
+  .require_recipe_weights(recipe_weights, tidyselect::peek_vars())
   data <- tidyselect::peek_data()
   if (!is.null(schema)) .schema_encoded_data(data, schema, truth = TRUE)
   if (outcome %in% names(data)) .validate_truth(data[[outcome]], outcome, classification, mode)
   outcome
 }
 
-# workflows exports no case-weights getter; its public remove_case_weights()
-# warns "no case weights" exactly when the workflow has none. Only that
-# warning counts as absence, so a changed or additional warning rejects the
-# workflow instead of letting weights through.
-.has_case_weights <- function(workflow) {
-  absent <- FALSE
-  withCallingHandlers(workflows::remove_case_weights(workflow), warning = function(w) {
-    absent <<- absent || grepl("no case weights", conditionMessage(w), fixed = TRUE)
-    invokeRestart("muffleWarning")
-  })
-  !absent
-}
-
-.validate_base_workflow <- function(workflow, outcome, classification, allow_tune = FALSE, postprocessing = NULL) {
+# `searched` holds the tune() IDs that a search resolves; NULL accepts every ID.
+.validate_base_workflow <- function(workflow, outcome, classification, searched, postprocessing = NULL) {
   if (!inherits(workflow, "workflow")) stop("`workflow` must be an unfitted workflow.", call. = FALSE)
   fitted <- tryCatch(workflows::extract_fit_parsnip(workflow), error = function(e) NULL)
   if (!is.null(fitted)) stop("`workflow` is already fitted.", call. = FALSE)
-  # ADR 0005: weights would reach the source models and become an outer predictor.
+  # ADR 0005: the outer workflow declares the weights, or their column would
+  # become an outer predictor.
   if (.has_case_weights(workflow)) {
-    stop("The base workflow must not carry case weights. To calibrate a model ",
-         "fitted with case weights, adopt it with `calibrate_workflow()`.", call. = FALSE)
+    stop("The base workflow must not carry case weights. Add them to the calibrated workflow with ",
+         "`workflows::add_case_weights()`. To calibrate a model already fitted with case weights, ",
+         "adopt it with `calibrate_workflow()`.", call. = FALSE)
   }
   post <- tryCatch(workflows::extract_postprocessor(workflow), error = function(e) NULL)
   if (!is.null(post)) {
@@ -254,26 +265,21 @@ predict.vennabers_workflow <- function(object, new_data, ...) {
   if (is.null(spec$engine)) stop("Configure the base workflow model engine before calibration.", call. = FALSE)
   pre <- workflows::extract_preprocessor(workflow)
   if (inherits(pre, "recipe")) {
-    # ADR 0005 again: recipes gives a weight column this role by itself. Steps
-    # would learn weighted while the engine does not, and predict() would need it.
-    weight_columns <- pre$var_info$variable[pre$var_info$role %in% "case_weights"]
-    if (length(weight_columns)) {
-      stop("The base recipe must not carry case weights, but column ", sQuote(weight_columns[1L]),
-           " has the role \"case_weights\". To remove it from the recipe, build the recipe ",
-           "from data without this column. To calibrate a model fitted with case weights, ",
-           "adopt it with `calibrate_workflow()`.", call. = FALSE)
-    }
-    if (recipes::fully_trained(pre) || any(vapply(pre$steps, function(x) isTRUE(recipes::is_trained(x)), logical(1)))) {
+    variables <- .recipe_variables(pre)
+    if (recipes::fully_trained(pre) || any(vapply(.recipe_steps(pre), function(x) isTRUE(recipes::is_trained(x)), logical(1)))) {
       stop("The base workflow recipe is already prepped/trained.", call. = FALSE)
     }
-    targets <- pre$var_info$variable[pre$var_info$role == "outcome"]
+    targets <- variables$variable[variables$role == "outcome"]
     if (!identical(targets, outcome)) stop("Base recipe outcome must be ", sQuote(outcome), ".", call. = FALSE)
-    if (outcome %in% names(pre$template)) .validate_truth(pre$template[[outcome]], outcome, classification, spec$mode)
+    template <- .recipe_template(pre)
+    if (outcome %in% names(template)) .validate_truth(template[[outcome]], outcome, classification, spec$mode)
   } else if (inherits(pre, "formula")) {
     if (length(pre) != 3L || !identical(pre[[2L]], as.name(outcome))) {
       stop("Base formula outcome must be the raw column ", sQuote(outcome), ".", call. = FALSE)
     }
   }
-  if (!allow_tune && nrow(generics::tune_args(workflow))) stop("Resolve all tune() placeholders before calibration.", call. = FALSE)
+  if (!is.null(searched) && !all(generics::tune_args(workflow)$id %in% searched)) {
+    stop("Resolve all tune() placeholders before calibration.", call. = FALSE)
+  }
   spec$mode
 }

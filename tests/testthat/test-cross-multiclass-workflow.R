@@ -1,6 +1,5 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
 
 testthat::test_that("cross multinomial workflows match the manual cross calibrator", {
   skip_if_no_integration("nnet")
@@ -12,17 +11,12 @@ testthat::test_that("cross multinomial workflows match the manual cross calibrat
     fit <- generics::fit(calibrated_workflow(base, "truth", method = "cross",
                                             classification = method, seed = 33), data)
     state <- workflows::extract_fit_engine(fit)
-    probability <- function(model, data) {
-      p <- as.matrix(predict(model, data, type = "prob"))
-      colnames(p) <- sub("^\\.pred_", "", colnames(p))
-      p
-    }
     held <- lapply(state$folds, function(f) data[f$assessment, ])
-    p <- Map(probability, state$models, held)
+    p <- Map(probability_matrix, state$models, held)
     truth <- do.call(c, lapply(held, `[[`, "truth"))
     ids <- rep(names(held), vapply(held, nrow, 0L))
     core <- cross_venn_abers(truth, do.call(rbind, p), ids, method = method)
-    inputs <- lapply(state$models, probability, data = data)
+    inputs <- lapply(state$models, probability_matrix, data = data)
     for (loss in c("log", "brier")) {
       details <- venn_abers_details(fit, data, loss = loss)
       expected <- predict(core, inputs, loss = loss)
@@ -38,15 +32,6 @@ testthat::test_that("cross multinomial workflows match the manual cross calibrat
 
 testthat::test_that("cross-multiclass-workflow", {
   skip_if_no_integration()
-  close <- function(actual, expected) {
-    stopifnot(identical(dim(actual), dim(expected)), all(is.finite(actual)),
-              all(abs(actual - expected) <= 1e-10))
-  }
-  error <- function(expr, text) {
-    e <- tryCatch(suppressWarnings(force(expr)), error = identity)
-    stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
-    conditionMessage(e)
-  }
   audit <- new.env()
   audit$fits <- 0L
   audit$predictions <- list()
@@ -75,17 +60,12 @@ testthat::test_that("cross-multiclass-workflow", {
       list(analysis = setdiff(seq_len(nrow(data)), h), assessment = h), data)),
       paste0("part", seq_along(held)))
   }
-  probability <- function(model, data) {
-    p <- as.matrix(predict(model, data, type = "prob"))
-    colnames(p) <- sub("^\\.pred_", "", colnames(p))
-    p
-  }
   manual_inputs <- function(state, data, new) {
     held <- lapply(state$folds, function(f) data[f$assessment, , drop = FALSE])
     list(truth = do.call(c, lapply(held, `[[`, "truth")),
-         p = do.call(rbind, Map(probability, state$models[names(held)], held)),
+         p = do.call(rbind, Map(probability_matrix, state$models[names(held)], held)),
          fold = rep(names(held), vapply(held, nrow, 0L)),
-         new = lapply(state$models, probability, data = new))
+         new = lapply(state$models, probability_matrix, data = new))
   }
   for (k in 2:4) {
     classes <- c("z", "a b", "a.b", "A")[seq_len(k)]
@@ -129,14 +109,14 @@ testthat::test_that("cross-multiclass-workflow", {
       for (loss in c("log", "brier")) {
         expected <- predict(core, inputs$new, loss = loss, type = "details")
         actual <- venn_abers_details(fit, new, loss = loss)
-        close(as.matrix(actual$prediction), expected$prediction)
+        expect_close(as.matrix(actual$prediction), expected$prediction)
         stopifnot(identical(actual$prediction, predict(fit, new, type = "prob", loss = loss)),
                   identical(names(actual$prediction), paste0(".pred_", classes)),
                   identical(predict(fit, new, type = "class", loss = loss)$.pred_class,
                             predict(core, inputs$new, type = "class", loss = loss)))
         d <- actual$details
         part <- if (method == "ovo") expected$pairs else expected$classes
-        close(as.matrix(d[c("lower", "upper", "probability")]), as.matrix(part[c("lower", "upper", "probability")]))
+        expect_close(as.matrix(d[c("lower", "upper", "probability")]), as.matrix(part[c("lower", "upper", "probability")]))
         stopifnot(identical(d$row, part$row), identical(d$fold, part$fold),
                   identical(d$event_class, part$event), all(d$method == method))
         problems <- if (method == "ovo") combn(classes, 2, simplify = FALSE) else as.list(classes)
@@ -156,7 +136,7 @@ testthat::test_that("cross-multiclass-workflow", {
           } else reconstructed[, event] <- q
         }
         if (method == "ovo") reconstructed <- 1 / reconstructed
-        close(reconstructed / rowSums(reconstructed), expected$prediction)
+        expect_close(reconstructed / rowSums(reconstructed), expected$prediction)
         if (is.null(precision)) {
           swapped <- rev(inputs$new)
           names(swapped) <- names(inputs$new)
@@ -192,35 +172,36 @@ testthat::test_that("cross-multiclass-workflow", {
   # A late empty pair must fail before even the first base fit.
   before <- audit$fits
   empty <- make_plan(data, list(2:30, 31:60, 1L))
-  message <- error(generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = "ovo",
-    splits = empty), data), "pair [a b, a.b] in fold [part3]")
+  workflow_error <- expect_error_text(generics::fit(calibrated_workflow(base, "truth", method = "cross",
+    classification = "ovo", splits = empty), data), "pair [a b, a.b] in fold [part3]")
   held <- lapply(empty$splits, rsample::assessment)
   truth <- do.call(c, lapply(held, `[[`, "truth"))
   p <- as.matrix(do.call(rbind, held)[paste0("p", seq_along(classes))])
   colnames(p) <- classes
   ids <- rep(empty$id, vapply(held, nrow, 0L))
-  stopifnot(identical(message, error(cross_venn_abers(truth, p, ids), "Empty calibration for pair [a b, a.b] in fold [part3]")))
+  direct_error <- expect_error_text(cross_venn_abers(truth, p, ids), "Empty calibration for pair [a b, a.b] in fold [part3]")
+  testthat::expect_identical(conditionMessage(workflow_error), conditionMessage(direct_error))
   stopifnot(audit$fits == before)
 
   for (method in c("ovo", "ovr")) {
     before <- audit$fits
     absent <- data[data$truth != classes[1L], ]
-    error(generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = method), absent),
+    expect_error_text(generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = method), absent),
       "Outcome 'truth' must contain all classes in the development data.")
     for (name in c("class", ".pred_yes")) {
       bad <- data
       levels(bad$truth)[1L] <- name
-      error(generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = method), bad), paste0("Class '", name,
+      expect_error_text(generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = method), bad), paste0("Class '", name,
         "' is reserved for native predictions"))
     }
     stopifnot(audit$fits == before)
     broken <- workflows::update_model(base, parsnip::set_engine(spec, "reference", output = "missing"))
-    error(generics::fit(calibrated_workflow(broken, "truth", method = "cross", classification = method,
+    expect_error_text(generics::fit(calibrated_workflow(broken, "truth", method = "cross", classification = method,
       splits = plan), data), "part1 base workflow must return")
     one_class <- which(data$truth == classes[1L])
     untrainable <- make_plan(data, list(setdiff(1:60, one_class), one_class))
     # OvR permits singleton/one-class calibration; base trainability is separate.
-    if (method == "ovr") error(generics::fit(calibrated_workflow(base, "truth", method = "cross",
+    if (method == "ovr") expect_error_text(generics::fit(calibrated_workflow(base, "truth", method = "cross",
       classification = method, splits = untrainable), data), "part1 base workflow training")
     auto <- generics::fit(calibrated_workflow(base, "truth", method = "cross", classification = method,
       seed = 33), data)
@@ -250,7 +231,7 @@ testthat::test_that("cross-multiclass-workflow", {
     s <- workflows::extract_fit_engine(fitted)
     input <- manual_inputs(s, small, small)
     manual <- cross_venn_abers(input$truth, input$p, input$fold, method = method)
-    close(as.matrix(predict(fitted, small, type = "prob")), predict(manual, input$new))
+    expect_close(as.matrix(predict(fitted, small, type = "prob")), predict(manual, input$new))
     # Cross ties use the first multiclass level, including a two-class domain.
     tied <- data.frame(p1 = rep(.5, 40), p2 = rep(.5, 40), id = 1:40,
       truth = factor(rep(c("a b", "a.b"), 20), levels = c("a b", "a.b")))
@@ -300,7 +281,7 @@ testthat::test_that("cross-multiclass-workflow", {
       core <- cross_venn_abers(inputs$truth, inputs$p, inputs$fold, method = method)
       expected <- predict(core, inputs$new, loss = loss)
       actual <- checked$predictions[checked$predictions$id == outer$id[i], ]
-      close(as.matrix(actual[paste0(".pred_", classes)]), expected)
+      expect_close(as.matrix(actual[paste0(".pred_", classes)]), expected)
       prepared[[i]] <- rsample::manual_rset(lapply(s$folds, function(f) {
         rsample::make_splits(f[c("analysis", "assessment")], local_data)
       }), names(s$folds))
@@ -342,7 +323,7 @@ testthat::test_that("cross-multiclass-workflow", {
     failed <- suppressWarnings(run(calibrated_workflow(failed_base, "truth", method = "cross",
       classification = method, seed = 33), make_outer(data)))
     stopifnot(nrow(tune::collect_notes(failed)) == 1L)
-    error(check(failed, make_outer(data), classification = method), "nrow(notes) == 0L")
+    expect_error_text(check(failed, make_outer(data), classification = method), "nrow(notes) == 0L")
   }
 
   testthat::expect_true(TRUE)

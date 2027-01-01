@@ -1,0 +1,13 @@
+{
+  "sklearn": "1.7.2",
+  "numpy": "2.5.3",
+  "scipy": "1.18.1",
+  "source": "https://github.com/scikit-learn/scikit-learn/blob/1.7.2/sklearn/calibration.py",
+  "commit": "25dee604bae18205b01548348388baf7a1cdfe0e",
+  "generator": "tests/testthat/extdata/generate-sigmoid-reference.py",
+  "absolute_tolerance": 1e-07,
+  "fixture_sha256": {
+    "probability-logit-reference.csv": "34c1f11203720790fbd663ab86bb08350ecfc948ff7de6139628da98d4629a27"
+  },
+  "transformation": "logit(clip(base_probability, eps, 1 - eps)) before _SigmoidCalibration, eps = 2**-52"
+}

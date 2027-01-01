@@ -31,6 +31,10 @@ or \code{\link{calibrate_workflow}} to calibrate an already fitted workflow
 on new data. These interfaces require the optional packages in DESCRIPTION.
 \code{\link{model_adapter}} turns your own fit and predict functions into a
 workflow model without registering a parsnip engine.
+\code{\link{adjust_venn_abers_probability}} and
+\code{\link{adjust_venn_abers_numeric}} calibrate as a step of a tailor, and
+\code{\link{cal_estimate_venn_abers}} calibrates a data frame of predictions for
+probably.
 Follow \code{vignette("workflows", package = "vennabers")} for a complete
 example, then \code{vignette("tuning", package = "vennabers")} for Grid/Bayes
 selection and independent assessment.

@@ -1,11 +1,5 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
-
-error <- function(expr, text) {
-  result <- tryCatch(suppressWarnings(force(expr)), error = identity)
-  stopifnot(inherits(result, "error"), grepl(text, conditionMessage(result), fixed = TRUE))
-}
 
 # A reference engine that records its fits, with the outer resamples of its data.
 outer_audit_case <- function() {
@@ -165,12 +159,12 @@ testthat::test_that("an invalid plan or a reserved name fails before any base fi
     before_count <- audit$fits
     global <- if (method == "cross") rsample::vfold_cv(d, v = 5) else rsample::initial_split(d)
     bad <- suppressWarnings(run(calibrated_workflow(base, "truth", method = method, splits = global), ordinary))
-    error(check(bad, ordinary), "nrow(notes) == 0L")
+    expect_error_text(check(bad, ordinary), "nrow(notes) == 0L")
     stopifnot(audit$fits == before_count, nrow(tune::collect_notes(bad)) == nrow(ordinary))
     bad_names <- d
     levels(bad_names$truth) <- c("class", "yes")
     bad_outer <- rsample::manual_rset(list(rsample::make_splits(list(analysis = 1:80, assessment = 81:120), bad_names)), "Names")
-    error(run(model, bad_outer), "Class 'class' is reserved for native predictions")
+    expect_error_text(run(model, bad_outer), "Class 'class' is reserved for native predictions")
     stopifnot(audit$fits == before_count)
   }
   testthat::expect_true(TRUE)
@@ -194,7 +188,7 @@ testthat::test_that("incomplete outer evaluations never pass the completeness au
     }
     fail_model <- calibrated_workflow(fail_base, "truth", method = method, splits = fixed, seed = 42)
     fail <- suppressWarnings(run(fail_model, partial_outer))
-    error(check(fail, partial_outer), "nrow(notes) == 0L")
+    expect_error_text(check(fail, partial_outer), "nrow(notes) == 0L")
     stopifnot(nrow(tune::collect_notes(fail)) == 1L,
               nrow(tune::collect_predictions(fail)) == 40L)
     metric_error <- function(data, ...) stop("instrumented metric failure")
@@ -207,7 +201,7 @@ testthat::test_that("incomplete outer evaluations never pass the completeness au
     missing_truth <- d
     missing_truth$truth[81] <- NA
     missing_outer <- rsample::manual_rset(list(rsample::make_splits(list(analysis = 1:80, assessment = 81:120), missing_truth)), "Test")
-    error(run(model, missing_outer), "Outcome 'truth' must be nonmissing")
+    expect_error_text(run(model, missing_outer), "Outcome 'truth' must be nonmissing")
     brier_class <- function(data, ...) {
       data$truth[1] <- NA
       yardstick::brier_class(data, ...)
@@ -215,10 +209,10 @@ testthat::test_that("incomplete outer evaluations never pass the completeness au
     brier_class <- yardstick::new_prob_metric(brier_class, direction = "minimize")
     removed <- run(model, holdout, metrics = yardstick::metric_set(brier_class, yardstick::mn_log_loss))
     stopifnot(all(is.finite(tune::collect_metrics(removed)$mean)))
-    error(check(removed, holdout), "all(abs(m$.estimate - manual[m$.metric]) <= 1e-10)")
+    expect_error_text(check(removed, holdout), "all(abs(m$.estimate - manual[m$.metric]) <= 1e-10)")
     total_base <- workflows::update_model(base, parsnip::set_engine(spec, "audit", fail_id = 1:120))
     bad <- suppressWarnings(run(calibrated_workflow(total_base, "truth", method = method, seed = 42), ordinary))
-    error(check(bad, ordinary), "nrow(notes) == 0L")
+    expect_error_text(check(bad, ordinary), "nrow(notes) == 0L")
     stopifnot(nrow(tune::collect_notes(bad)) == nrow(ordinary))
     # Deliberately corrupt successful collector tables to test missing/duplicate keys.
     for (change in c("missing", "duplicate", "config", "metric")) {
@@ -227,10 +221,10 @@ testthat::test_that("incomplete outer evaluations never pass the completeness au
       if (change == "duplicate") bad$.predictions[[1]] <- rbind(bad$.predictions[[1]], bad$.predictions[[1]][1, ])
       if (change == "config") bad$.predictions[[1]]$.config <- "unexpected"
       if (change == "metric") bad$.metrics[[1]] <- bad$.metrics[[1]][-1, ]
-      error(check(bad, holdout), outer_audit_rejection[[change]])
+      expect_error_text(check(bad, holdout), outer_audit_rejection[[change]])
     }
     overlap <- rsample::manual_rset(list(rsample::make_splits(list(analysis = 1:80, assessment = 80:120), d)), "Overlap")
-    error(example$check_outer_splits(overlap), "!length(intersect(a, b))")
+    expect_error_text(example$check_outer_splits(overlap), "!length(intersect(a, b))")
   }
   testthat::expect_true(TRUE)
 })

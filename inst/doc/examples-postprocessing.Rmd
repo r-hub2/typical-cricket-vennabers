@@ -17,6 +17,9 @@ full prediction compositions. Install the optional workflow and assessment
 packages used in each script; Tailor examples additionally use `tailor` and
 `probably`.
 
+The last example is the other way round: there Venn-Abers itself is a step of a
+tailor, or a calibration of probably.
+
 Start with `vignette("workflows", package = "vennabers")` for the
 step-by-step guide. `?vennabers_examples` indexes all four example collections.
 
@@ -32,6 +35,7 @@ step-by-step guide. `?vennabers_examples` indexes all four example collections.
 - [Regression postprocessing ensembles](#regression-ensemble)
 - [Pairwise OvO postprocessing](#pairwise-postprocessing)
 - [Full-model postprocessing compositions](#full-postprocessing)
+- [Venn-Abers in a tailor or with probably](#tailor-venn-abers)
 
 ## Running an example
 
@@ -116,4 +120,11 @@ than the introductory guides.
 `full-postprocessing.R`: Exercise all 80 fixed compositions through native evaluation and last_fit, with separate full-composition B/P plans.
 
 ```{r full-postprocessing, eval=FALSE, purl=FALSE, code=readLines(system.file("examples", "full-postprocessing.R", package = "vennabers"))}
+```
+
+## Venn-Abers in a tailor or with probably {#tailor-venn-abers}
+
+`tailor-venn-abers.R`: Calibrate class probabilities and numeric predictions with a tailor step or `cal_estimate_venn_abers()`, check the values against the manual functions and compare with the uncalibrated model.
+
+```{r tailor-venn-abers, eval=FALSE, purl=FALSE, code=readLines(system.file("examples", "tailor-venn-abers.R", package = "vennabers"))}
 ```

@@ -60,17 +60,33 @@ public constructors. Frozen workflows
 \section{Binary Sigmoid holdouts}{
 For binary matched or full Inductive/Cross workflows with fixed parameters, set
 \code{postprocessing = list(method = "sigmoid", strategy = "holdout", prop = .3,
-  sigmoid_input = "probability")} or explicitly select \code{sigmoid_input = "glm_link"}.
+  sigmoid_input = "probability")}, or select \code{"probability_logit"} or
+\code{"glm_link"} as \code{sigmoid_input}. The input has no default.
 The base workflow must have no postprocessor. Recipe and engine learn only on B;
 Sigmoid learns only on P; the unchanged VA core learns on held-out C. Both B and
 P must contain both factor levels, and P needs at least two rows. Constant P
 inputs are valid; coefficients are not identifiable in that case.
 
-\code{probability} uses the final named probability of the second stored factor
-level from the complete public base workflow. \code{glm_link} requires a
+The three inputs differ in the scale on which the logistic mapping is learned:
+\itemize{
+\item \code{"probability"} uses the final named probability of the second stored
+factor level from the complete public base workflow, unchanged. The mapping is
+logistic in the probability.
+\item \code{"probability_logit"} takes the same probability \eqn{p}, clips it to
+\eqn{[\epsilon, 1 - \epsilon]}{[eps, 1 - eps]} with \code{.Machine$double.eps} as
+\eqn{\epsilon}{eps}, and uses its logit \eqn{\log(p / (1 - p))}{log(p / (1 - p))}. Probabilities of
+exactly 0 and 1 are therefore valid and become about -36.04 and 36.04. It works
+for every workflow that \code{"probability"} accepts, including
+\code{\link{model_adapter}} callbacks. This input matches
+\code{CalibratedClassifierCV(method = "sigmoid")} of scikit-learn from 1.10.0
+on for classifiers with only \code{predict_proba}; up to 1.9.1 that class used
+the probability itself, as \code{"probability"} does.
+\item \code{"glm_link"} uses the linear predictor of the GLM itself. It requires a
 \code{logistic_reg(engine = "glm")} binomial model with logit link and calls
 \code{predict(workflow, new_data, type = "raw", opts = list(type = "link"))},
-including recipe processing. It never reconstructs links from probabilities.
+including recipe processing. It never reconstructs links from probabilities, so
+links too large for a probability to carry them are not clipped.
+}
 Both VA event choices are supported by named probability selection after Sigmoid.
 
 The mapping minimizes unregularized logistic loss with targets
@@ -99,7 +115,7 @@ scale, coefficients, convergence, warnings and fit counts. Empty batches retain 
 No Tailor, probably or Python installation is required for Sigmoid. Python is
 used only by the separate checked-in reference generator; regular tests read
 its fixed CSV outputs. See \code{system.file("examples", "sigmoid-holdout.R",
-package = "vennabers")} for both inputs and native outer evaluation.
+package = "vennabers")} for the three inputs and native outer evaluation.
 }
 \section{Tailor classification holdouts}{
 Each VA source training portion Q is partitioned into disjoint B and P. The

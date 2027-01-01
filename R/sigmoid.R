@@ -7,8 +7,7 @@
     if (!inherits(spec, "logistic_reg") || !identical(spec$engine, "glm")) {
       stop("sigmoid glm_link B requires a binomial GLM workflow with logit link.", call. = FALSE)
     }
-    family <- parsnip::translate(spec)$method$fit$args$family
-    family <- rlang::eval_tidy(family)
+    family <- rlang::eval_tidy(.engine_family(spec))
     if (is.character(family)) family <- get(family, envir = asNamespace("stats"), mode = "function")
     if (is.function(family)) family <- family()
     if (!identical(family$family, "binomial") || !identical(family$link, "logit")) {
@@ -19,10 +18,14 @@
 }
 
 .sigmoid_input <- function(workflow, data, input, classes, role) {
-  if (input == "probability") {
+  if (input != "glm_link") {
     p <- stats::predict(workflow, data, type = "prob")
     p <- .validate_base_probabilities(p, nrow(data), classes, paste("sigmoid", role), row.names(data))
-    return(as.double(p[[paste0(".pred_", classes[2L])]]))
+    p <- as.double(p[[paste0(".pred_", classes[2L])]])
+    if (input == "probability") return(p)
+    # The clip of scikit-learn's CalibratedClassifierCV from 1.10.0 on.
+    eps <- .Machine$double.eps
+    return(stats::qlogis(pmin(pmax(p, eps), 1 - eps)))
   }
   # The public workflow path forges the recipe before requesting raw GLM links.
   x <- stats::predict(workflow, data, type = "raw", opts = list(type = "link"))
@@ -31,7 +34,7 @@
 }
 
 .fit_sigmoid_workflow <- function(workflow, data, plan, domain, input, context) {
-  model <- generics::fit(workflow, data[plan$B, , drop = FALSE])
+  model <- .fit_base_model(workflow, data[plan$B, , drop = FALSE], NULL, domain$weights[plan$B])
   x <- .sigmoid_input(model, data[plan$P, , drop = FALSE], input, domain$classes, "P")
   usable <- .usable_P(x, data[plan$P, , drop = FALSE], domain, "sigmoid")
   x <- x[usable]

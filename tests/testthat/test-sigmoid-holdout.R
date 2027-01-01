@@ -1,18 +1,23 @@
-testthat::test_that("binary sigmoid holdouts use the complete recipe and both input types", {
+testthat::test_that("binary sigmoid holdouts use the complete recipe and every input type", {
   skip_if_no_integration()
-  d <- data.frame(x = sin(1:160), truth = factor(rep(c("a", "b", "b", "a"), 40)))
+  # The outcome follows x: with p near .5 throughout, a logit is almost linear
+  # in p and the inputs could not be told apart.
+  d <- data.frame(x = sin(1:160), truth = factor(ifelse(sin(1:160) + cos(3 * (1:160)) > 0, "b", "a")))
   base <- workflows::workflow() |> workflows::add_recipe(
     recipes::recipe(truth ~ x, d) |> recipes::step_normalize(x)) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
   va <- function(data) rsample::make_splits(list(analysis = 1:120, assessment = 121:160), data)
-  for (input in c("probability", "glm_link")) {
+  for (input in c("probability", "glm_link", "probability_logit")) {
     post <- list(method = "sigmoid", strategy = "holdout", sigmoid_input = input,
       splits = function(data) rsample::make_splits(list(analysis = 1:80, assessment = 81:120), data))
     fit <- generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), d)
     state <- workflows::extract_fit_engine(fit)
     reference <- generics::fit(base, d[1:80, ])
-    score <- function(data) if (input == "probability") predict(reference, data, type = "prob")$.pred_b else
-      as.double(predict(reference, data, type = "raw", opts = list(type = "link")))
+    score <- function(data) {
+      if (input == "glm_link") return(as.double(predict(reference, data, type = "raw", opts = list(type = "link"))))
+      p <- predict(reference, data, type = "prob")$.pred_b
+      if (input == "probability") p else log(p / (1 - p))
+    }
     y <- d$truth[81:120] == "b"
     target <- ifelse(y, (sum(y) + 1) / (sum(y) + 2), 1 / (sum(!y) + 2))
     mapping <- glm(target ~ score(d[81:120, ]), family = quasibinomial(), control = glm.control(epsilon = 1e-12))
@@ -55,6 +60,38 @@ testthat::test_that("identical sigmoid inputs match sklearn, including rare and 
       actual <- predict(model, data.frame(x = 0, score = r$score), type = "prob")$.pred_b
       testthat::expect_lte(max(abs(actual - r$probability)), 1e-7, label = paste(input, case))
     }
+  }
+})
+
+testthat::test_that("probability_logit matches sklearn on clipped logits, also at probabilities 0 and 1", {
+  skip_if_no_integration()
+  reference <- read.csv(testthat::test_path("extdata", "probability-logit-reference.csv"))
+  testthat::expect_setequal(reference$case,
+    c("ordinary", "rare", "constant", "two", "saturated", "concentrated", "line_search"))
+  original <- getS3method("predict", "workflow", envir = asNamespace("workflows"))
+  # Fix the public base prediction boundary to the exact Python reference inputs.
+  controlled <- function(object, new_data, type = NULL, ...) {
+    if (inherits(workflows::extract_spec_parsnip(object), "vennabers")) return(original(object, new_data, type, ...))
+    data.frame(.pred_b = new_data$score, .pred_a = 1 - new_data$score)
+  }
+  registerS3method("predict", "workflow", controlled, envir = asNamespace("stats"))
+  on.exit(registerS3method("predict", "workflow", original, envir = asNamespace("stats")), add = TRUE)
+  base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
+    workflows::add_model(parsnip::logistic_reg(engine = "glm"))
+  for (case in unique(reference$case)) {
+    ref <- reference[reference$case == case, ]
+    p <- ref[ref$role == "P", ]
+    d <- data.frame(x = sin(seq_len(40 + nrow(p))), score = c(rep(.5, 40), p$base_probability),
+      truth = factor(c(rep(c("a", "b", "b", "a"), 10), ifelse(p$truth == 1L, "b", "a"))))
+    va <- function(data) rsample::make_splits(list(analysis = c(1:20, 41:nrow(data)), assessment = 21:40), data)
+    post <- list(method = "sigmoid", strategy = "holdout", sigmoid_input = "probability_logit",
+      splits = function(data) rsample::make_splits(list(analysis = 1:20, assessment = 21:nrow(data)), data))
+    fit <- generics::fit(calibrated_workflow(base, "truth", splits = va, postprocessing = post), d)
+    state <- workflows::extract_fit_engine(fit)
+    testthat::expect_true(all(is.finite(state$postprocessing[[1]]$coefficients)), info = case)
+    actual <- predict(state$models[[1]], data.frame(x = 0, score = ref$base_probability), type = "prob")$.pred_b
+    testthat::expect_true(all(is.finite(actual)), info = case)
+    testthat::expect_lte(max(abs(actual - ref$probability)), 1e-7, label = case)
   }
 })
 
@@ -105,7 +142,7 @@ testthat::test_that("a line-search stop is kept only at a stationary point; othe
       result$convergence <- 52L
       result
     }, .package = "stats")
-  for (input in c("probability", "glm_link")) {
+  for (input in c("probability", "glm_link", "probability_logit")) {
     spec <- calibrated_workflow(base, "truth", seed = 24,
       postprocessing = list(method = "sigmoid", strategy = "holdout", prop = .3, sigmoid_input = input))
     converged <- workflows::extract_fit_engine(generics::fit(spec, d))$postprocessing[[1]]
@@ -126,10 +163,10 @@ testthat::test_that("sigmoid rejects incompatible workflows and invalid local le
   base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
   post <- list(method = "sigmoid", strategy = "holdout", prop = .3, sigmoid_input = "glm_link")
-  for (input in list(NULL, NA_character_, "link", c("probability", "glm_link"))) {
+  for (input in list(NULL, NA_character_, "link", "logit", c("probability", "glm_link"))) {
     bad <- post; bad["sigmoid_input"] <- list(input)
     testthat::expect_error(calibrated_workflow(base, "truth", postprocessing = bad),
-      "`postprocessing$sigmoid_input` must be one of: probability, glm_link.", fixed = TRUE)
+      "`postprocessing$sigmoid_input` must be one of: probability, glm_link, probability_logit.", fixed = TRUE)
   }
   configured <- workflows::add_tailor(base, tailor::tailor() |> tailor::adjust_probability_threshold(.5))
   testthat::expect_error(calibrated_workflow(configured, "truth", postprocessing = post),
@@ -145,7 +182,7 @@ testthat::test_that("sigmoid rejects incompatible workflows and invalid local le
   spec <- calibrated_workflow(base, "truth", seed = 24, postprocessing = post)
   fitted <- generics::fit(spec, d)
   original <- getS3method("predict", "workflow", envir = asNamespace("workflows"))
-  for (input in c("glm_link", "probability")) for (fault in c("nonfinite", "missing")) local({
+  for (input in c("glm_link", "probability", "probability_logit")) for (fault in c("nonfinite", "missing")) local({
     corrupt <- function(object, new_data, type = NULL, ...) {
       p <- original(object, new_data, type = type, ...)
       if (inherits(workflows::extract_spec_parsnip(object), "vennabers")) return(p)
@@ -177,7 +214,7 @@ testthat::test_that("both events and VA methods preserve sigmoid maps, options a
   base <- workflows::workflow() |> workflows::add_recipe(
     recipes::recipe(truth ~ x, d) |> recipes::step_normalize(x)) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
-  for (input in c("probability", "glm_link")) for (method in c("inductive", "cross"))
+  for (input in c("probability", "glm_link", "probability_logit")) for (method in c("inductive", "cross"))
     for (event in c("first", "second")) for (precision in list(NULL, 2L)) {
     post <- list(method = "sigmoid", strategy = "holdout", prop = .3, sigmoid_input = input)
     spec <- calibrated_workflow(base, "truth", method = method, event_level = event,
@@ -216,7 +253,7 @@ testthat::test_that("both events and VA methods preserve sigmoid maps, options a
   }
   # Freeze plans so mutations change only the intended learning role.
   va <- function(data) rsample::make_splits(list(analysis = 1:120, assessment = 121:160), data)
-  for (input in c("probability", "glm_link")) {
+  for (input in c("probability", "glm_link", "probability_logit")) {
     post <- list(method = "sigmoid", strategy = "holdout", sigmoid_input = input,
       splits = function(data) rsample::make_splits(list(analysis = 1:80, assessment = 81:120), data))
     spec <- calibrated_workflow(base, "truth", splits = va, postprocessing = post)
@@ -264,7 +301,7 @@ testthat::test_that("sigmoid learns once on B/P and predicts once per nonempty s
     registerS3method("fit", "workflow", original_fit, envir = asNamespace("generics"))
     registerS3method("predict", "workflow", original_predict, envir = asNamespace("stats"))
   }, add = TRUE)
-  for (input in c("probability", "glm_link")) for (method in c("inductive", "cross")) {
+  for (input in c("probability", "glm_link", "probability_logit")) for (method in c("inductive", "cross")) {
     audit$learning <- TRUE; audit$fits <- audit$predictions <- list()
     fit <- generics::fit(calibrated_workflow(base, "truth", method = method, seed = 24,
       postprocessing = list(method = "sigmoid", strategy = "holdout", prop = .3, sigmoid_input = input)), d)

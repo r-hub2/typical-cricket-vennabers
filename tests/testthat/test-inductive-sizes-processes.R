@@ -37,6 +37,9 @@ testthat::test_that("sized pair and search fits replay on outer workers and rest
     outer <- withr::with_seed(92, rsample::vfold_cv(d, v = 2))
     saveRDS(list(snapshot = snapshot, replay = list(model = model, outer = outer, new = d[1:7, ], schema = NULL)), saved)
     run_guarded_replay(saved, "yardstick::metric_set(yardstick::mn_log_loss)", c("vennabers", "recipes"), info = case,
+      blocked = c(workflows = "fit.workflow", recipes = "prep.recipe", tailor = "fit.tailor", stats = "isoreg",
+        vennabers = "venn_abers", vennabers = ".venn_abers_regression", rsample = "initial_split", rsample = "vfold_cv",
+        tune = "tune_grid", tune = "tune_bayes"),
       checks = "for (x in restored) stopifnot(all(unlist(s$snapshot(x$workflow, r$new)$effective$unassigned_size) > 0L))")
   }
 })

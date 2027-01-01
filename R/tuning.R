@@ -16,9 +16,13 @@
   x[[2L]]
 }
 
-.fit_base_model <- function(workflow, data, counter) {
+# Every fit of a base workflow. `weights` holds one number per row of `data`, or
+# is NULL. A fit under postprocessing passes no `counter`: its B/P pair counts it.
+.fit_base_model <- function(workflow, data, counter, weights = NULL) {
   if (!is.null(counter)) counter$n <- counter$n + 1L
-  generics::fit(workflow, data)
+  if (is.null(weights)) return(generics::fit(workflow, data))
+  weighted <- .with_case_weights(workflow, data, weights)
+  generics::fit(weighted$workflow, weighted$data)
 }
 
 .tuning_names <- function(x, allowed, label) {
@@ -153,7 +157,7 @@
     stop("`tuning$", label, "$primary_metric` must be one yardstick metric.", call. = FALSE)
   }
   reports <- search$report_metrics
-  if (inherits(reports, "metric_set")) reports <- attr(reports, "metrics")
+  if (inherits(reports, "metric_set")) reports <- .metric_set_metrics(reports)
   if (inherits(reports, "metric")) reports <- list(reports)
   if (is.null(reports)) reports <- list()
   if (!is.list(reports) || !all(vapply(reports, inherits, logical(1), "metric"))) {
@@ -188,7 +192,7 @@
     stop("`tuning$", label, "$primary_metric` must be one yardstick metric.", call. = FALSE)
   }
   reports <- search$report_metrics
-  if (inherits(reports, "metric_set")) reports <- attr(reports, "metrics")
+  if (inherits(reports, "metric_set")) reports <- .metric_set_metrics(reports)
   if (inherits(reports, "metric")) reports <- list(reports)
   if (is.null(reports)) reports <- list()
   if (!is.list(reports) || !all(vapply(reports, inherits, logical(1), "metric"))) {
@@ -271,7 +275,8 @@
 
 # `role` ("source" or "full") decides which settings a model trains with; the
 # path ID only labels its record, since a caller may name a fold like the full model.
-.choose_model <- function(workflow, data, domain, settings, tuning_plan, role, path_id) {
+# `weights` holds one number per row of `data`, or is NULL.
+.choose_model <- function(workflow, data, domain, settings, tuning_plan, role, path_id, weights = NULL) {
   if (!is.null(tuning_plan$pairs)) {
     values <- tuning_plan$pairs[[domain$pair_id]][[role]]
     return(list(workflow = tune::finalize_workflow(workflow, values),
@@ -295,7 +300,7 @@
     }
   }
   result <- select(search, data, outcome, settings$event_level, settings$classification,
-                   candidate, "model", tuning_plan$counter)
+                   candidate, "model", tuning_plan$counter, weights)
   result$diagnostics$selected <- result$values
   result$diagnostics$seed <- settings$seed
   list(workflow = tune::finalize_workflow(workflow, result$values),
@@ -326,7 +331,7 @@
   .split_positions(split, data, "selection S/F")
 }
 
-.choose_calibration <- function(data, workflow, outcome, parameters, counter) {
+.choose_calibration <- function(data, workflow, outcome, parameters, counter, weights = NULL) {
   settings <- parameters$requested
   config <- settings$tuning
   roles <- .selection_roles(data, outcome, settings, config)
@@ -338,7 +343,7 @@
       nested <- .calibration_values(settings, search$ids, values)
       nested$tuning$calibration <- NULL
       .calibrated_candidate(workflow, nested, parameters$schema, counter)
-    }, "calibration", counter)
+    }, "calibration", counter, weights[roles$assessment])
   settings <- .calibration_values(settings, search$ids, result$values)
   settings$tuning$calibration <- NULL
   result$diagnostics$selected <- result$values
@@ -346,7 +351,7 @@
   result$diagnostics$roles <- roles
   result$diagnostics$selection_rows <- roles$assessment
   result$diagnostics$final_rows <- roles$analysis
-  list(data = data[roles$analysis, , drop = FALSE], settings = settings,
+  list(data = data[roles$analysis, , drop = FALSE], weights = weights[roles$analysis], settings = settings,
        diagnostics = result$diagnostics)
 }
 

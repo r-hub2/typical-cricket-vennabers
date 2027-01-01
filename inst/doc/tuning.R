@@ -101,6 +101,23 @@ tune::collect_metrics(final)
 final_workflow <- tune::extract_workflow(final)
 head(predict(final_workflow, rsample::assessment(split)["x"], type = "prob"))
 
+## ----racing, eval=FALSE-------------------------------------------------------
+# race_folds <- rsample::vfold_cv(development, v = 5, strata = truth)
+# log_loss_only <- yardstick::metric_set(yardstick::mn_log_loss)
+# raced <- finetune::tune_race_anova(base, race_folds,
+#   grid = data.frame(degree = 1:3), metrics = log_loss_only)
+# winner <- tune::finalize_workflow(base,
+#   tune::select_best(raced, metric = "mn_log_loss"))
+# 
+# compared <- workflowsets::as_workflow_set(
+#   inductive = calibrated_workflow(winner, "truth", seed = 1),
+#   cross = calibrated_workflow(winner, "truth", method = "cross", seed = 1)) |>
+#   workflowsets::workflow_map("fit_resamples", resamples = race_folds,
+#                              metrics = log_loss_only)
+# workflowsets::rank_results(compared) # here "inductive" is first
+# chosen <- workflowsets::extract_workflow(compared, "inductive") |>
+#   generics::fit(development)
+
 ## ----further-examples, eval=FALSE---------------------------------------------
 # system.file("examples", c("regression-grid.R", "shared-multiclass-grid.R",
 #   "pairwise-grid.R", "postprocessing-grid.R", "postprocessing-bayes.R"),

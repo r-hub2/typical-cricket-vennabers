@@ -1,49 +1,9 @@
-bayes_binary_data <- function(n = 600L) {
-  withr::with_seed(11, {
-    x <- rnorm(n, sd = 1.5)
-    truth <- factor(ifelse(stats::runif(n) < stats::plogis(x - .4 * x^2 + .5), "yes", "no"), levels = c("no", "yes"))
-    data.frame(row_id = seq_len(n), x = x, truth = truth)
-  })
-}
-
-bayes_tuned_base <- function(data, engine = parsnip::logistic_reg(engine = "glm")) {
-  recipe <- recipes::recipe(truth ~ ., data = data) |>
-    recipes::update_role(row_id, new_role = "id") |>
-    recipes::step_poly(x, degree = tune::tune("degree"))
-  workflows::workflow() |> workflows::add_recipe(recipe) |> workflows::add_model(engine)
-}
-
 degree_params <- function(upper) dials::parameters(dials::new_quant_param(type = "integer",
   range = c(1L, upper), inclusive = c(TRUE, TRUE), label = c(degree = "Degree")))
 
-bayes_search <- function(upper = 3L, initial = 3L, iter = 2L, resamples = bayes_stratified, ...) {
+bayes_search <- function(upper = 3L, initial = 3L, iter = 2L, resamples = stratified_selection, ...) {
   list(method = "bayes", initial = initial, iter = iter, param_info = degree_params(upper), resamples = resamples,
     control = tune::control_bayes(seed = 4, save_pred = TRUE, ...))
-}
-
-bayes_stratified <- function(d) rsample::vfold_cv(d, v = 2, strata = truth, pool = 0)
-bayes_plain <- function(d) rsample::vfold_cv(d, v = 2)
-
-# Positional plans keep every role fixed when target values are mutated.
-bayes_positional_va <- function(data) {
-  n <- nrow(data)
-  rsample::make_splits(list(analysis = seq_len(n - n %/% 4L), assessment = seq.int(n - n %/% 4L + 1L, n)), data)
-}
-bayes_positional_holdout <- function(data) {
-  n <- nrow(data)
-  rsample::make_splits(list(analysis = seq_len(n - n %/% 3L), assessment = seq.int(n - n %/% 3L + 1L, n)), data)
-}
-
-bayes_positional_ensemble <- function(data) {
-  n <- nrow(data)
-  half <- list(seq_len(n %/% 2L), seq.int(n %/% 2L + 1L, n))
-  rsample::manual_rset(lapply(half, function(P)
-    rsample::make_splits(list(analysis = setdiff(seq_len(n), P), assessment = P), data)), c("first", "second"))
-}
-
-bayes_flip <- function(data, rows) {
-  data$truth[rows] <- ifelse(data$truth[rows] == "yes", "no", "yes")
-  data
 }
 
 # The degree of a finalized (possibly fitted) candidate workflow; NA while tuned.
@@ -60,11 +20,11 @@ local_searches <- function(selection) {
 
 testthat::test_that("local Bayes stays inside B, keeps P/C out and repeats no search inside candidates", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- bayes_binary_data(360L)
-  base <- bayes_tuned_base(d)
-  post <- list(method = "tailor_logistic", strategy = "holdout", splits = bayes_positional_holdout)
+  d <- polynomial_binary_data(360L)
+  base <- polynomial_tuned_base(d)
+  post <- list(method = "tailor_logistic", strategy = "holdout", splits = positional_holdout)
   for (strategy in c("two_stage", "joint")) {
-    spec <- calibrated_workflow(base, "truth", splits = bayes_positional_va, seed = 5,
+    spec <- calibrated_workflow(base, "truth", splits = positional_va, seed = 5,
       tuning = list(strategy = strategy, model = bayes_search(iter = 2L)), postprocessing = post)
     fitted <- generics::fit(spec, d)
     state <- workflows::extract_fit_engine(fitted)
@@ -93,7 +53,7 @@ testthat::test_that("local Bayes stays inside B, keeps P/C out and repeats no se
     testthat::expect_identical(selection$cost$observed_base_fits, 7L, info = info)
     engine_coef <- function(s) stats::coef(workflows::extract_fit_engine(s$models$Inductive1))
     for (role in c("P", "C")) {
-      changed <- generics::fit(spec, bayes_flip(d, diagnostic[[role]]))
+      changed <- generics::fit(spec, flip_truth(d, diagnostic[[role]]))
       other <- workflows::extract_fit_engine(changed)
       again <- venn_abers_tuning(changed)$models$Inductive1$Holdout1
       keys <- c("chosen", "selected", "candidates", "scores", "resamples", "steps", "stop_reason", "search_seed")
@@ -107,16 +67,16 @@ testthat::test_that("local Bayes stays inside B, keeps P/C out and repeats no se
 
 testthat::test_that("mutating an inner pair's P leaves its own B search unchanged", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- bayes_binary_data(480L)
-  base <- bayes_tuned_base(d)
-  post <- list(method = "tailor_logistic", strategy = "ensemble", splits = bayes_positional_ensemble)
+  d <- polynomial_binary_data(480L)
+  base <- polynomial_tuned_base(d)
+  post <- list(method = "tailor_logistic", strategy = "ensemble", splits = positional_ensemble)
   keys <- c("chosen", "selected", "candidates", "scores", "resamples", "steps", "stop_reason", "search_seed")
   for (strategy in c("two_stage", "joint")) {
-    spec <- calibrated_workflow(base, "truth", splits = bayes_positional_va, seed = 5,
+    spec <- calibrated_workflow(base, "truth", splits = positional_va, seed = 5,
       tuning = list(strategy = strategy, model = bayes_search(upper = 2L, initial = 2L)), postprocessing = post)
     state <- workflows::extract_fit_engine(generics::fit(spec, d))
     first <- state$postprocessing$Inductive1$inner_folds$first
-    changed <- workflows::extract_fit_engine(generics::fit(spec, bayes_flip(d, first$P)))
+    changed <- workflows::extract_fit_engine(generics::fit(spec, flip_truth(d, first$P)))
     testthat::expect_identical(changed$tuning$models$Inductive1$first[keys],
       state$tuning$models$Inductive1$first[keys], info = strategy)
     testthat::expect_identical(stats::coef(workflows::extract_fit_engine(changed$models$Inductive1$models$first)),
@@ -129,8 +89,8 @@ testthat::test_that("mutating an inner pair's P leaves its own B search unchange
 
 testthat::test_that("a failure in one inner pair excludes the whole candidate from selection and the next GP", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- bayes_binary_data()
-  base <- bayes_tuned_base(d)
+  d <- polynomial_binary_data(600L)
+  base <- polynomial_tuned_base(d)
   fit_postprocessing_pair <- .fit_postprocessing_pair
   fit_sigmoid <- .fit_sigmoid_workflow
   base_probability <- .base_probability
@@ -215,8 +175,8 @@ testthat::test_that("a failure in one inner pair excludes the whole candidate fr
 
 testthat::test_that("failed and repeated proposals spend budget; time limits apply between steps", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- bayes_binary_data(360L)
-  base <- bayes_tuned_base(d)
+  d <- polynomial_binary_data(360L)
+  base <- polynomial_tuned_base(d)
   post <- list(method = "tailor_logistic", strategy = "holdout", prop = .3)
   run <- function(search) {
     fitted <- generics::fit(calibrated_workflow(base, "truth", seed = 2,
@@ -225,7 +185,7 @@ testthat::test_that("failed and repeated proposals spend budget; time limits app
   }
   # Initial points are 6, 1, 3; every continuation proposal fails in B.
   fit_base_model <- .fit_base_model
-  testthat::local_mocked_bindings(.fit_base_model = function(workflow, data, counter) {
+  testthat::local_mocked_bindings(.fit_base_model = function(workflow, data, counter, weights = NULL) {
     degree <- workflow_degree(workflow)
     if (!is.na(degree) && !degree %in% c(1, 3, 6)) {
       if (!is.null(counter)) counter$n <- counter$n + 1L
@@ -267,8 +227,8 @@ testthat::test_that("failed and repeated proposals spend budget; time limits app
 
 testthat::test_that("postprocessing Bayes covers Cross, full and both strategies with reconstructable costs", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- bayes_binary_data(800L)
-  base <- bayes_tuned_base(d)
+  d <- polynomial_binary_data(800L)
+  base <- polynomial_tuned_base(d)
   for (strategy in c("two_stage", "joint")) for (kind in c("holdout", "ensemble")) for (model in c("matched", "full")) {
     post <- if (kind == "holdout") list(method = "tailor_logistic", strategy = "holdout", prop = .3) else
       list(method = "sigmoid", sigmoid_input = "probability", strategy = "ensemble", v = 2)
@@ -321,11 +281,11 @@ bayes_multiclass_data <- function(n = 900L) {
 testthat::test_that("pairwise Bayes with postprocessing searches in every local pair B", {
   skip_if_no_integration("tune", "tailor", "probably")
   d <- bayes_multiclass_data()[c("row_id", "x", "truth")]
-  base <- bayes_tuned_base(d)
+  base <- polynomial_tuned_base(d)
   post <- list(method = "tailor_logistic", strategy = "ensemble", v = 2)
   for (strategy in c("joint", "two_stage")) {
     tuning <- list(strategy = strategy, model = bayes_search(upper = 2L, initial = 2L))
-    if (strategy == "joint") tuning$joint_resamples <- bayes_stratified
+    if (strategy == "joint") tuning$joint_resamples <- stratified_selection
     fitted <- generics::fit(calibrated_workflow(base, "truth", classification = "ovo", model_training = "pairwise",
       seed = 9, prediction_model = "full", tuning = tuning, postprocessing = post), d)
     state <- workflows::extract_fit_engine(fitted)
@@ -353,11 +313,11 @@ testthat::test_that("pairwise Bayes with postprocessing searches in every local 
 testthat::test_that("shared multiclass Bayes option selection keeps S out of every local B and P", {
   skip_if_no_integration("tune", "tailor", "probably", "nnet")
   d <- bayes_multiclass_data(2400L)
-  base <- bayes_tuned_base(d, parsnip::multinom_reg(penalty = .1) |> parsnip::set_engine("nnet", trace = FALSE, maxit = 1000))
+  base <- polynomial_tuned_base(d, parsnip::multinom_reg(penalty = .1) |> parsnip::set_engine("nnet", trace = FALSE, maxit = 1000))
   loss <- dials::parameters(dials::new_qual_param(type = "character", values = c("log", "brier"), label = c(va_loss = "Loss")))
   for (strategy in c("joint", "two_stage")) {
     config <- list(strategy = strategy, selection_prop = .5, model = bayes_search(upper = 2L, initial = 2L),
-      calibration = list(method = "bayes", initial = 2L, iter = 1L, param_info = loss, resamples = bayes_stratified,
+      calibration = list(method = "bayes", initial = 2L, iter = 1L, param_info = loss, resamples = stratified_selection,
         control = tune::control_bayes(seed = 5, save_pred = TRUE)))
     fitted <- generics::fit(calibrated_workflow(base, "truth", classification = "ovr", seed = 6,
       loss = tune::tune("va_loss"), tuning = config,
@@ -384,10 +344,10 @@ testthat::test_that("regression Bayes chooses inside B for isotonic and linear T
     x <- rnorm(400)
     data.frame(row_id = seq_len(400), x = x, truth = 3 + x - .5 * x^2 + rnorm(400, sd = .5))
   })
-  base <- bayes_tuned_base(d, parsnip::linear_reg(engine = "lm"))
+  base <- polynomial_tuned_base(d, parsnip::linear_reg(engine = "lm"))
   for (method in c("isotonic_numeric", "tailor_linear")) for (strategy in c("two_stage", "joint")) {
     fitted <- generics::fit(calibrated_workflow(base, "truth", method = "cross", v = 2, seed = 2, prediction_model = "full",
-      tuning = list(strategy = strategy, model = bayes_search(resamples = bayes_plain, iter = 1L)),
+      tuning = list(strategy = strategy, model = bayes_search(resamples = unstratified_selection, iter = 1L)),
       postprocessing = list(method = method, strategy = "ensemble", v = 2)), d)
     state <- workflows::extract_fit_engine(fitted)
     selection <- venn_abers_tuning(fitted)
@@ -405,8 +365,8 @@ testthat::test_that("regression Bayes chooses inside B for isotonic and linear T
 
 testthat::test_that("a failed final composition fit after Bayes has no fallback candidate", {
   skip_if_no_integration("tune", "tailor", "probably")
-  d <- bayes_binary_data(240L)
-  base <- bayes_tuned_base(d)
+  d <- polynomial_binary_data(240L)
+  base <- polynomial_tuned_base(d)
   fit_method <- getS3method("fit", "workflow", envir = asNamespace("generics"))
   registerS3method("fit", "workflow", function(object, data, ...) {
     if (!inherits(workflows::extract_spec_parsnip(object), c("vennabers", "vennabers_grid"))) {
@@ -427,8 +387,6 @@ testthat::test_that("a failed final composition fit after Bayes has no fallback 
   }
 })
 
-bayes_integer_param <- function(id, upper) dials::new_quant_param(type = "integer", range = c(1L, upper),
-  inclusive = c(TRUE, TRUE), label = stats::setNames(id, id))
 
 # A tied primary metric: every complete candidate scores exactly 0.
 bayes_tied_metric <- function() yardstick::new_numeric_metric(function(data, truth, estimate, ...) {
@@ -451,8 +409,8 @@ testthat::test_that("postprocessed Bayes searches keep S, P and C out with learn
   one_split <- function(s) rsample::manual_rset(list(rsample::make_splits(list(
     analysis = seq_len(nrow(s) %/% 2L), assessment = seq.int(nrow(s) %/% 2L + 1L, nrow(s))), s)), "S1")
   tuning <- list(selection_split = function(d) rsample::make_splits(list(analysis = 1:240, assessment = 241:480), d),
-    model = list(method = "bayes", initial = 3L, iter = 1L, resamples = bayes_plain,
-      param_info = dials::parameters(bayes_integer_param("degree", 2L), bayes_integer_param("depth", 2L)),
+    model = list(method = "bayes", initial = 3L, iter = 1L, resamples = unstratified_selection,
+      param_info = dials::parameters(integer_param("degree", 2L), integer_param("depth", 2L)),
       control = tune::control_bayes(seed = 4, save_pred = TRUE)),
     calibration = list(method = "bayes", initial = 2L, iter = 1L, primary_metric = bayes_tied_metric(),
       param_info = dials::parameters(dials::new_quant_param(type = "double", range = c(.3, .4),
@@ -461,9 +419,9 @@ testthat::test_that("postprocessed Bayes searches keep S, P and C out with learn
   keys <- c("chosen", "selected", "candidates", "scores", "resamples", "steps", "notes", "attempts",
     "stop_reason", "no_improve", "bayes_seed", "search_seed", "budget", "cost")
   for (strategy in c("joint", "two_stage")) {
-    spec <- calibrated_workflow(base, "truth", method = "cross", splits = bayes_positional_ensemble,
+    spec <- calibrated_workflow(base, "truth", method = "cross", splits = positional_ensemble,
       prediction_model = "full", seed = 31, epsilon = tune::tune("moderation"),
-      postprocessing = list(method = "isotonic_numeric", strategy = "ensemble", splits = bayes_positional_ensemble),
+      postprocessing = list(method = "isotonic_numeric", strategy = "ensemble", splits = positional_ensemble),
       tuning = c(list(strategy = strategy), tuning))
     fit <- generics::fit(spec, d)
     state <- workflows::extract_fit_engine(fit)
@@ -545,9 +503,9 @@ testthat::test_that("Bayes excludes incomplete candidates and joint inner ensemb
     base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ x + z, d) |>
       recipes::step_poly(!!rlang::sym(term), degree = tune::tune("degree"))) |>
       workflows::add_model(parsnip::linear_reg(engine = "lm"))
-    fit <- generics::fit(calibrated_workflow(base, "truth", splits = bayes_positional_va, seed = 5,
-      postprocessing = list(method = "isotonic_numeric", strategy = "ensemble", splits = bayes_positional_ensemble),
-      tuning = list(strategy = strategy, model = c(bayes_search(iter = 1L, resamples = bayes_plain),
+    fit <- generics::fit(calibrated_workflow(base, "truth", splits = positional_va, seed = 5,
+      postprocessing = list(method = "isotonic_numeric", strategy = "ensemble", splits = positional_ensemble),
+      tuning = list(strategy = strategy, model = c(bayes_search(iter = 1L, resamples = unstratified_selection),
         list(primary_metric = bayes_tied_metric(), report_metrics = list(broken = report))))), d)
     choices <- venn_abers_tuning(fit)$models$Inductive1
     testthat::expect_named(choices, c("first", "second"))
@@ -587,10 +545,10 @@ testthat::test_that("joint Bayes with inner pairs spends budget on failed propos
   base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ x + z, d) |>
     recipes::step_poly(z, degree = tune::tune("degree"))) |> workflows::add_model(parsnip::linear_reg(engine = "lm"))
   run <- function(...) {
-    search <- bayes_search(upper = 8L, initial = 4L, iter = 4L, resamples = bayes_plain, ...)
+    search <- bayes_search(upper = 8L, initial = 4L, iter = 4L, resamples = unstratified_selection, ...)
     search$control$seed <- 6
-    venn_abers_tuning(generics::fit(calibrated_workflow(base, "truth", splits = bayes_positional_va, seed = 5,
-      postprocessing = list(method = "isotonic_numeric", strategy = "ensemble", splits = bayes_positional_ensemble),
+    venn_abers_tuning(generics::fit(calibrated_workflow(base, "truth", splits = positional_va, seed = 5,
+      postprocessing = list(method = "isotonic_numeric", strategy = "ensemble", splits = positional_ensemble),
       tuning = list(strategy = "joint", model = search)), d))
   }
   full <- run(no_improve = 10L)
@@ -635,9 +593,9 @@ testthat::test_that("local Bayes searches stay sequential and in-process under a
   d <- withr::with_seed(8, data.frame(x = rnorm(240), truth = rnorm(240)))
   base <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ x, d) |>
     recipes::step_poly(x, degree = tune::tune("degree"))) |> workflows::add_model(parsnip::linear_reg(engine = "lm"))
-  spec <- calibrated_workflow(base, "truth", splits = bayes_positional_va, seed = 5,
-    postprocessing = list(method = "isotonic_numeric", strategy = "ensemble", splits = bayes_positional_ensemble),
-    tuning = list(strategy = "joint", model = bayes_search(iter = 1L, resamples = bayes_plain)))
+  spec <- calibrated_workflow(base, "truth", splits = positional_va, seed = 5,
+    postprocessing = list(method = "isotonic_numeric", strategy = "ensemble", splits = positional_ensemble),
+    tuning = list(strategy = "joint", model = bayes_search(iter = 1L, resamples = unstratified_selection)))
   keys <- c("chosen", "candidates", "scores", "steps", "notes", "attempts", "stop_reason", "search_seed", "cost")
   sequential <- local_searches(venn_abers_tuning(generics::fit(spec, d)))
   # Record what every native search is told about parallelism.
@@ -659,4 +617,33 @@ testthat::test_that("local Bayes searches stay sequential and in-process under a
   testthat::expect_identical(allowed, rep(FALSE, 2L * length(parallel)))
   # The fit counter lives in this process: a worker fit would be missing here.
   for (name in names(parallel)) testthat::expect_identical(parallel[[name]][keys], sequential[[name]][keys], info = name)
+})
+
+testthat::test_that("probability_logit maps the logits of the B model that Grid or Bayes selected", {
+  skip_if_no_integration("tune", "dials")
+  d <- polynomial_binary_data(240L)
+  base <- polynomial_tuned_base(d)
+  searches <- list(bayes = bayes_search(),
+    grid = list(method = "grid", grid = data.frame(degree = c(1L, 2L)), resamples = stratified_selection))
+  for (name in names(searches)) for (strategy in c("two_stage", "joint")) {
+    info <- paste(name, strategy)
+    fitted <- generics::fit(calibrated_workflow(base, "truth", seed = 6, calibration_prop = .3,
+      tuning = list(strategy = strategy, model = searches[[name]]),
+      postprocessing = list(method = "sigmoid", sigmoid_input = "probability_logit", strategy = "holdout", prop = .3)), d)
+    state <- workflows::extract_fit_engine(fitted)
+    record <- state$postprocessing$Inductive1
+    testthat::expect_identical(record$input, "probability_logit", info = info)
+    reference <- generics::fit(tune::finalize_workflow(base, record$selected["degree"]), d[record$B, ])
+    logits <- function(rows) {
+      p <- predict(reference, d[rows, ], type = "prob")$.pred_yes
+      log(p / (1 - p))
+    }
+    y <- d$truth[record$P] == "yes"
+    target <- ifelse(y, (sum(y) + 1) / (sum(y) + 2), 1 / (sum(!y) + 2))
+    mapping <- stats::glm(target ~ logits(record$P), family = stats::quasibinomial(),
+      control = stats::glm.control(epsilon = 1e-12))
+    expected <- stats::plogis(stats::coef(mapping)[[1L]] + stats::coef(mapping)[[2L]] * logits(record$C))
+    actual <- predict(state$models$Inductive1, d[record$C, ], type = "prob")$.pred_yes
+    testthat::expect_lte(max(abs(actual - expected)), 1e-6, label = info)
+  }
 })

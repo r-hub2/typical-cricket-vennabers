@@ -14,15 +14,7 @@ testthat::test_that("Sigmoid schemas and full predictive state survive fresh R w
   base <- workflows::workflow() |> workflows::add_formula(reformulate(setdiff(names(d), outcome), outcome)) |>
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
   records <- list()
-  outputs <- function(fit, new) lapply(c("log", "brier"), function(loss) {
-    lapply(c(0L, 1L, nrow(new)), function(n) {
-      x <- new[seq_len(n), , drop = FALSE]
-      list(prob = predict(fit, x, type = "prob", loss = loss),
-           class = predict(fit, x, type = "class", loss = loss),
-           details = venn_abers_details(fit, x, loss = loss))
-    })
-  })
-  for (input in c("probability", "glm_link")) for (method in c("inductive", "cross")) {
+  for (input in c("probability", "glm_link", "probability_logit")) for (method in c("inductive", "cross")) {
     fit <- generics::fit(calibrated_workflow(base, outcome, schema = schema, method = method, seed = 24,
       postprocessing = list(method = "sigmoid", sigmoid_input = input, strategy = "holdout", prop = .3)), d)
     new <- d[setdiff(names(d), outcome)]
@@ -33,18 +25,16 @@ testthat::test_that("Sigmoid schemas and full predictive state survive fresh R w
     testthat::expect_identical(decoded$postprocessing[[1]]$columns, names(original))
     testthat::expect_identical(details$postprocessing[[1]]$schema, schema)
     testthat::expect_identical(decoded$postprocessing[[1]]$sigmoid_class, schema$class_levels[2])
-    records[[paste(input, method)]] <- list(fit = fit, new = new, expected = outputs(fit, new))
+    records[[paste(input, method)]] <- list(fit = fit, new = new, expected = class_outputs(fit, new))
   }
   rds <- tempfile(fileext = ".rds")
   on.exit(unlink(rds), add = TRUE)
   saveRDS(records, rds)
   run_vennabers_process(c(
-    "guard <- function(...) stop('Unexpected learning or plan resolution')",
     "loadNamespace('workflows')",
-    "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
-    "trace('optim', where=asNamespace('stats'), tracer=quote(stop('Unexpected learning')), print=FALSE)",
-    "trace('glm.fit', where=asNamespace('stats'), tracer=quote(stop('Unexpected learning')), print=FALSE)",
-    paste0("outputs <- ", paste(deparse(outputs), collapse = "\n")),
+    "block_calls(c(workflows = 'fit.workflow', stats = 'optim', stats = 'glm.fit',",
+    "  vennabers = 'venn_abers', rsample = 'initial_split', rsample = 'vfold_cv'))",
+    paste0("outputs <- ", paste(deparse(class_outputs), collapse = "\n")),
     paste0("records <- readRDS(", deparse(rds), ")"),
     "for (r in records) stopifnot(identical(r$expected, outputs(r$fit, r$new)))"
   ))
@@ -59,18 +49,6 @@ testthat::test_that("GLM-link Sigmoid completes all 16 fixed compositions native
     z = rnorm(480, sd = 2) + c(-1, -1, 1)[cl], truth = cl))
   metrics <- yardstick::metric_set(yardstick::brier_class, yardstick::mn_log_loss)
   # Independent odds coupling of each class pair's binary VA result.
-  couple <- function(q, classes) {
-    pairs <- utils::combn(classes, 2, simplify = FALSE)
-    p <- vapply(classes, function(cl) {
-      relevant <- which(vapply(pairs, function(pair) cl %in% pair, logical(1)))
-      odds <- lapply(relevant, function(j) {
-        prob <- if (cl == pairs[[j]][2L]) q[, j] else 1 - q[, j]
-        (1 - prob) / prob
-      })
-      1 / (1 + Reduce(`+`, odds))
-    }, numeric(nrow(q)))
-    p / rowSums(p)
-  }
   fit_method <- getS3method("fit", "workflow", envir = asNamespace("generics"))
   predict_method <- getS3method("predict", "workflow", envir = asNamespace("stats"))
   audit <- new.env(); audit$fits <- audit$predictions <- 0L
@@ -189,7 +167,7 @@ testthat::test_that("GLM-link Sigmoid completes all 16 fixed compositions native
         }
       }
       if (path == "pairwise") for (loss in names(q)) testthat::expect_lte(max(abs(unname(as.matrix(
-        predict(fitted, new, type = "prob", loss = loss))) - couple(do.call(cbind, q[[loss]]), levels(d$truth)))), 1e-10)
+        predict(fitted, new, type = "prob", loss = loss))) - couple_reference(do.call(cbind, q[[loss]]), levels(d$truth)))), 1e-10)
       if (mode == "full") {
         matched <- workflows::extract_fit_engine(records[[sub("full$", "matched", key)]]$fit)
         left <- if (path == "pairwise") matched$pair_models else list(matched)
@@ -216,17 +194,15 @@ testthat::test_that("GLM-link Sigmoid completes all 16 fixed compositions native
   on.exit(unlink(saved), add = TRUE)
   workers <- packages_available("future")
   saveRDS(list(records = records, snapshot = snapshot, replay = if (workers) replay), saved)
-  guarded <- c(workflows = "fit.workflow", stats = "optim", stats = "glm.fit", recipes = "prep.recipe",
-    rsample = "initial_split", rsample = "vfold_cv")
   run_vennabers_process(c(
     "loadNamespace('workflows')",
-    sprintf("trace('%s', where = asNamespace('%s'), tracer = quote(stop('Unexpected learning or planning')), print = FALSE)",
-      guarded, names(guarded)),
+    "unblock <- block_calls(c(workflows = 'fit.workflow', recipes = 'prep.recipe', stats = 'optim', stats = 'glm.fit',",
+    "  vennabers = 'venn_abers', rsample = 'initial_split', rsample = 'vfold_cv'))",
     paste0("s <- readRDS(", deparse(saved), ")"),
     "for (r in s$records) stopifnot(identical(r$expected, s$snapshot(r$fit, r$new)))",
     # The most composed GLM-link cell must also rebuild identically on two outer workers.
-    if (workers) worker_replay("yardstick::metric_set(yardstick::brier_class, yardstick::mn_log_loss)",
-      c("vennabers", "stats"), guarded)
+    if (workers) c("unblock()", worker_replay("yardstick::metric_set(yardstick::brier_class, yardstick::mn_log_loss)",
+      c("vennabers", "stats")))
   ))
   skip_if_no_packages("future")
 })

@@ -4,14 +4,8 @@ testthat::test_that("tuned postprocessing examples evaluate natively and predict
   sys.source(system.file("examples", "postprocessing-grid.R", package = "vennabers"), example)
   testthat::expect_named(example$cases, c("binary_sigmoid_ensemble", "pairwise_tailor_joint",
     "ovr_multinomial_options", "regression_isotonic_joint", "regression_linear_ensemble"))
-  snapshot <- function(fit, new) lapply(c(0L, 1L, 7L), function(n) {
-    batch <- new[seq_len(n), , drop = FALSE]
-    regression <- identical(workflows::extract_fit_engine(fit)$parameters$requested$mode, "regression")
-    list(prediction = predict(fit, batch, type = if (regression) "numeric" else "prob"),
-      details = venn_abers_details(fit, batch), tuning = venn_abers_tuning(fit)[c("models", "calibration", "joint", "cost")])
-  })
   records <- lapply(example$cases, function(r) {
-    r$expected <- snapshot(r$fit, r$new)
+    r$expected <- tuned_replay_snapshot(r$fit, r$new)
     r
   })
   saved <- tempfile(fileext = ".rds")
@@ -19,14 +13,10 @@ testthat::test_that("tuned postprocessing examples evaluate natively and predict
   saveRDS(records, saved)
   run_vennabers_process(c(
     "loadNamespace('workflows')",
-    "guard <- function(...) stop('Unexpected learning, planning or search')",
-    "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
-    "registerS3method('fit', 'tailor', guard, envir=asNamespace('generics'))",
-    "for (f in c('optim', 'glm.fit', 'isoreg')) trace(f, where=asNamespace('stats'), tracer=quote(guard()), print=FALSE)",
-    "trace('prep.recipe', where=asNamespace('recipes'), tracer=quote(guard()), print=FALSE)",
-    "for (f in c('initial_split', 'vfold_cv')) trace(f, where=asNamespace('rsample'), tracer=quote(guard()), print=FALSE)",
-    "for (f in c('tune_grid', 'tune_bayes')) trace(f, where=asNamespace('tune'), tracer=quote(guard()), print=FALSE)",
-    paste0("snapshot <- ", paste(deparse(snapshot), collapse = "\n")),
+    "block_calls(c(workflows = 'fit.workflow', recipes = 'prep.recipe', tailor = 'fit.tailor',",
+    "  stats = 'optim', stats = 'glm.fit', stats = 'isoreg', vennabers = 'venn_abers', vennabers = '.venn_abers_regression',",
+    "  rsample = 'initial_split', rsample = 'vfold_cv', tune = 'tune_grid', tune = 'tune_bayes'))",
+    paste0("snapshot <- ", paste(deparse(tuned_replay_snapshot), collapse = "\n")),
     paste0("records <- readRDS(", deparse(saved), ")"),
     "for (r in records) stopifnot(identical(r$expected, snapshot(r$fit, r$new)))"
   ))
@@ -62,7 +52,6 @@ testthat::test_that("outer parallel workers reproduce sequential tuned postproce
 
 testthat::test_that("postprocessed Grid ensembles preserve complete searches and costs on outer workers", {
   skip_if_no_integration("tune", "yardstick", "future", "rpart", "tailor", "probably")
-  source("helper-helpers.R", local = TRUE)
   # Nested joint ensembles need B large enough for a nonconstant tree and
   # full-rank Tailor P; a small constant-tree fixture correctly fails instead.
   data <- withr::with_seed(81, {
@@ -83,6 +72,9 @@ testthat::test_that("postprocessed Grid ensembles preserve complete searches and
       postprocessing = list(method = method, strategy = "ensemble", v = 2))
     saveRDS(list(snapshot = postprocessing_replay_snapshot, replay = list(model = model, outer = outer, new = data[1:7, ], schema = NULL)), saved)
     run_guarded_replay(saved, "yardstick::metric_set(yardstick::rmse)", c("vennabers", "rpart", "probably"),
+      blocked = c(workflows = "fit.workflow", recipes = "prep.recipe", tailor = "fit.tailor", stats = "isoreg",
+        vennabers = "venn_abers", vennabers = ".venn_abers_regression", rsample = "initial_split", rsample = "vfold_cv",
+        tune = "tune_grid", tune = "tune_bayes"),
       info = paste(method, strategy))
   }
 })

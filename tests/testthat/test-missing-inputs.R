@@ -260,6 +260,7 @@ testthat::test_that("postprocessors learn without missing P rows and pass missin
   skip_if_no_integration("tailor", "probably", "nnet")
   d <- missing_data(n = 240L)
   cases <- list(list("binary", "sigmoid", sigmoid_input = "probability"), list("binary", "sigmoid", sigmoid_input = "glm_link"),
+                list("binary", "sigmoid", sigmoid_input = "probability_logit"),
                 list("binary", "tailor_logistic"), list("multi", "tailor_multinomial"),
                 list("number", "tailor_linear"), list("number", "isotonic_numeric"))
   for (case in cases) for (strategy in c("holdout", "ensemble")) {
@@ -317,5 +318,93 @@ testthat::test_that("schemas decode predictions with missing rows", {
     values <- if (outcome == "binary") decoded$probability[, 1L] else decoded$prediction
     testthat::expect_identical(is.na(unname(values)), c(FALSE, TRUE))
     testthat::expect_true(is.na(venn_abers_decode(venn_abers_details(fit, new), schema)$details$lower[2L]))
+  }
+})
+
+# A factor level that no training row had (#208): the glm is rank-deficient and
+# marks such predictions in an attribute "non-estim", which is no reason to stop.
+
+rare_level_data <- function() withr::with_seed(208, {
+  d <- data.frame(x = stats::rnorm(200), g = factor(sample(c("a", "b"), 200, TRUE), levels = c("a", "b", "rare")))
+  d$truth <- factor(ifelse(stats::runif(200) < stats::plogis(d$x), "yes", "no"), levels = c("yes", "no"))
+  d$number <- d$x + as.integer(d$g == "b")
+  d$g[190] <- "rare"
+  d
+})
+rare_level_new <- data.frame(x = c(-1, .3, .3), g = factor(c("a", "rare", "a"), levels = c("a", "b", "rare")))
+rare_level_base <- function() {
+  workflows::workflow() |> workflows::add_formula(truth ~ x + g) |> workflows::add_model(parsnip::logistic_reg())
+}
+# The event probabilities of a plain workflow, without the attribute.
+rare_level_scores <- function(model, rows) as.vector(suppressWarnings(predict(model, rows, type = "prob"))$.pred_yes)
+
+testthat::test_that("an Inductive glm calibrates a factor level that no training row had", {
+  skip_if_no_integration()
+  d <- rare_level_data()
+  split <- rsample::make_splits(list(analysis = 1:140, assessment = 141:200), d)
+  testthat::expect_warning(fit <- generics::fit(calibrated_workflow(rare_level_base(), "truth",
+    predictors = c("x", "g"), splits = split), d), "rank-deficient")
+  model <- generics::fit(rare_level_base(), d[1:140, ])
+  manual <- venn_abers(d$truth[141:200] == "yes", rare_level_scores(model, d[141:200, ]))
+  expected <- predict(manual, rare_level_scores(model, rare_level_new))$probability
+  testthat::expect_warning(found <- predict(fit, rare_level_new, type = "prob"), "rank-deficient")
+  testthat::expect_identical(found$.pred_yes, expected)
+})
+
+# The same model without the constant dummy column, hence with full rank.
+full_rank_base <- function() {
+  recipe <- recipes::recipe(truth ~ x + g, rare_level_data()) |> recipes::step_dummy(g) |>
+    recipes::step_zv(recipes::all_predictors())
+  workflows::workflow() |> workflows::add_recipe(recipe) |> workflows::add_model(parsnip::logistic_reg())
+}
+
+testthat::test_that("every path calibrates a rank-deficient glm like the full-rank one", {
+  skip_if_no_integration("tailor", "probably")
+  d <- rare_level_data()
+  split <- rsample::make_splits(list(analysis = 1:140, assessment = 141:200), d)
+  trained <- function(...) function(base) {
+    generics::fit(calibrated_workflow(base, "truth", predictors = c("x", "g"), seed = 1, ...), d)
+  }
+  holdout <- function(method, ...) trained(splits = split,
+    postprocessing = list(method = method, strategy = "holdout", prop = .3, ...))
+  paths <- list(
+    cross = trained(method = "cross", v = 3), full = trained(splits = split, prediction_model = "full"),
+    sigmoid = holdout("sigmoid", sigmoid_input = "probability"),
+    sigmoid_link = holdout("sigmoid", sigmoid_input = "glm_link"), tailor_logistic = holdout("tailor_logistic"),
+    frozen = function(base) calibrate_workflow(generics::fit(base, d[1:140, ]), d[141:200, ], "truth"),
+    tailor_step = function(base) {
+      step <- adjust_venn_abers_probability(tailor::tailor())
+      generics::fit(workflows::add_tailor(base, step), d[1:140, ], data_calibration = d[141:200, ])
+    })
+  for (path in names(paths)) {
+    messages <- character()
+    found <- withCallingHandlers(lapply(list(rare_level_base(), full_rank_base()), function(base) {
+      predict(paths[[path]](base), rare_level_new, type = "prob")
+    }), warning = function(w) {
+      messages <<- c(messages, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+    testthat::expect_false(anyNA(found[[1L]]), info = path)
+    testthat::expect_equal(found[[1L]], found[[2L]], tolerance = 1e-10, info = path)
+    testthat::expect_null(attributes(found[[1L]]$.pred_yes), info = path)
+    # The user still learns of the rank deficiency.
+    testthat::expect_true(any(grepl("rank-deficient", messages, fixed = TRUE)), info = path)
+  }
+})
+
+testthat::test_that("base values that are no plain numbers still stop", {
+  p <- data.frame(.pred_yes = c(.2, .4), .pred_no = c(.8, .6))
+  check <- function(p) vennabers:::.validate_base_probabilities(p, 2L, c("yes", "no"), "Fold1")
+  marked <- p
+  attr(marked$.pred_yes, "non-estim") <- c("1" = 1L)
+  testthat::expect_identical(check(marked), p)
+  columns <- list(factor = factor(c(.2, .4)), text = structure(c("0.2", "0.4"), note = "x"), list = list(.2, .4),
+                  matrix = matrix(c(.2, .4)), classed = structure(c(.2, .4), class = "score"))
+  for (kind in names(columns)) {
+    bad <- p
+    bad$.pred_yes <- columns[[kind]]
+    testthat::expect_error(check(bad), "^Fold1 base workflow must return finite probabilities", info = kind)
+    testthat::expect_error(vennabers:::.validate_base_numeric(columns[[kind]], "Fold1 prediction"),
+      "must be a numeric vector of finite values", info = kind)
   }
 })

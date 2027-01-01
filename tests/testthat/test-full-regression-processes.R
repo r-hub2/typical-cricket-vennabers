@@ -1,20 +1,10 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
 
 testthat::test_that("full-regression-processes", {
   skip_if_no_integration()
   example <- new.env()
   sys.source(system.file("examples", "full-regression-workflow.R", package = "vennabers"), example)
-  error <- function(expr, text) {
-    e <- tryCatch(force(expr), error = identity)
-    stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
-  }
-  snapshot <- function(fit, new, schema) lapply(c(0L, 1L, 7L), function(n) {
-    x <- new[seq_len(n), , drop = FALSE]
-    native <- list(prediction = predict(fit, x), details = venn_abers_details(fit, x))
-    list(native = native, decoded = lapply(native, venn_abers_decode, schema = schema))
-  })
   saved <- tempfile(fileext = ".rds")
   on.exit(unlink(saved), add = TRUE)
   workers <- packages_available("tune", "yardstick", "future")
@@ -45,29 +35,28 @@ testthat::test_that("full-regression-processes", {
     stopifnot(identical(decoded_rows$truth, raw[[outcome]][91:120]),
       identical(decoded_rows$identity$.row, 91:120), identical(decoded_rows$outcome, outcome))
     foreign <- venn_abers_schema(data.frame(x = 1:6, other = as.double(1:6)), "other")
-    error(venn_abers_decode(native, foreign), "Object is bound to a different schema.")
+    expect_error_text(venn_abers_decode(native, foreign), "Object is bound to a different schema.")
     bad <- new; attr(bad, "vennabers_schema") <- foreign
     wrong_columns <- "New data must contain the schema's encoded predictor columns and no others"
     for (rejected in list(list(bad, "Object is bound to a different schema."), list(new[-1L], wrong_columns),
                           list(setNames(new, c("unknown", names(new)[2L])), wrong_columns))) {
-      error(predict(fit, rejected[[1L]]), rejected[[2L]])
-      error(venn_abers_details(fit, rejected[[1L]]), rejected[[2L]])
+      expect_error_text(predict(fit, rejected[[1L]]), rejected[[2L]])
+      expect_error_text(venn_abers_details(fit, rejected[[1L]]), rejected[[2L]])
     }
     # The shipped evaluation belongs to the example's own outcome name.
     replay <- workers && outcome == ".pred"
-    saveRDS(list(fit = fit, new = new, schema = schema, snapshot = snapshot,
-      expected = snapshot(fit, new, schema), replay = if (replay) list(model = case$model, outer = case$outer,
+    saveRDS(list(fit = fit, new = new, schema = schema, snapshot = numeric_replay_snapshot,
+      expected = numeric_replay_snapshot(fit, new, schema), replay = if (replay) list(model = case$model, outer = case$outer,
         evaluation = case$evaluation, schema = case$schema,
         new = case$assessment[setdiff(names(case$assessment), case$schema$encoded_outcome)])), saved)
     run_vennabers_process(c(
       paste0('s <- readRDS(', deparse(saved), ')'),
-      'trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected model fit")), print = FALSE)',
-      'trace("prep.recipe", where = asNamespace("recipes"), tracer = quote(stop("Unexpected preprocessing")), print = FALSE)',
-      'trace("venn_abers_regression", where = asNamespace("vennabers"), tracer = quote(stop("Unexpected calibration")), print = FALSE)',
+      "unblock <- block_calls(c(workflows = 'fit.workflow', recipes = 'prep.recipe', vennabers = '.venn_abers_regression',",
+      "  rsample = 'initial_split', rsample = 'vfold_cv'))",
       'stopifnot(identical(s$expected, s$snapshot(s$fit, s$new, s$schema)),',
       '  identical(names(workflows::extract_fit_engine(s$fit)$models), "Full1"))',
-      if (replay) worker_replay("yardstick::metric_set(yardstick::rmse, yardstick::mae)", c("vennabers", "stats"),
-        c(workflows = "fit.workflow", recipes = "prep.recipe", vennabers = "venn_abers_regression"))
+      if (replay) c("unblock()", worker_replay("yardstick::metric_set(yardstick::rmse, yardstick::mae)",
+        c("vennabers", "stats")))
     ))
   }
 

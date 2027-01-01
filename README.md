@@ -132,6 +132,8 @@ states what one simulated data set can and cannot show.
 | Fit and calibrate a tidymodels workflow | `calibrated_workflow()` |
 | Calibrate an already fitted workflow | `calibrate_workflow()` |
 | Use your own fit and predict functions in a workflow | `model_adapter()` |
+| Calibrate as a step of a tailor | `adjust_venn_abers_probability()`, `adjust_venn_abers_numeric()` |
+| Calibrate predictions with probably | `cal_estimate_venn_abers()` |
 | Inspect a fitted calibrator | `plot()`; for a `calibrated_workflow()` fit, `plot(workflows::extract_fit_engine(fit))` |
 | Score and assess calibration | `brier_score()`, `log_loss()`, `calibration_plot()`, `corp_plot()`, `corp_decomposition_plot()`, `regression_plot()` |
 

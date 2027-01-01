@@ -64,7 +64,7 @@ testthat::test_that("pairwise calibration grid scores the coupled complete matri
     predict(core, input, loss = state$loss)$probability
   })
   # Odds form of the coupling, written independently of the package's own.
-  testthat::expect_lte(max(abs(predicted - pairwise_reference()$couple(points, levels(data$truth)))), 1e-10)
+  testthat::expect_lte(max(abs(predicted - couple_reference(points, levels(data$truth)))), 1e-10)
   path <- tempfile(fileext = ".rds")
   on.exit(unlink(path), add = TRUE)
   saveRDS(fitted, path)

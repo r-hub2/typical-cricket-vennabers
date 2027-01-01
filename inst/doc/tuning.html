@@ -351,6 +351,7 @@ Grid selection</a></li>
 <li><a href="#a-small-bayes-model-search" id="toc-a-small-bayes-model-search">A small Bayes model search</a></li>
 <li><a href="#outer-resampling-and-final-assessment" id="toc-outer-resampling-and-final-assessment">Outer resampling and
 final assessment</a></li>
+<li><a href="#workflow-sets-and-racing" id="toc-workflow-sets-and-racing">Workflow sets and racing</a></li>
 <li><a href="#extending-the-same-pattern" id="toc-extending-the-same-pattern">Extending the same pattern</a></li>
 </ul>
 </div>
@@ -606,6 +607,65 @@ do not enter either role. <code>last_fit()</code> is for a trainable
 specification, not a frozen predictor from
 <code>calibrate_workflow()</code>.</p>
 </div>
+<div id="workflow-sets-and-racing" class="section level2">
+<h2>Workflow sets and racing</h2>
+<p>A calibrated workflow can be a member of a set from workflowsets,
+with or without case weights. Add it with
+<code>as_workflow_set()</code>, because it is already a complete
+workflow. It offers no tuning parameters to tune, since its own searches
+run inside <code>fit()</code>. In a set, every
+<code>workflow_map()</code> function therefore resamples it, also a race
+from finetune. On its own it cannot be raced: finetune stops with an
+unclear error, as for any workflow without tuning parameters.</p>
+<p>For the same reason there is nothing to finalize:
+<code>tune::finalize_workflow()</code> returns a calibrated workflow
+unchanged. <code>tune::fit_best()</code> gives the same fit as
+<code>fit()</code> on the same rows; it needs results from
+<code>control_resamples(save_workflow = TRUE)</code>.
+<code>workflowsets::fit_best()</code> of workflowsets 1.1.1 also needs
+<code>library(tune)</code>, with every workflow set.</p>
+<p>To race the parameters of the model, race the base workflow and
+calibrate the winner. workflowsets and finetune are not vennabers
+dependencies, so this chunk is not run:</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a>race_folds <span class="ot">&lt;-</span> rsample<span class="sc">::</span><span class="fu">vfold_cv</span>(development, <span class="at">v =</span> <span class="dv">5</span>, <span class="at">strata =</span> truth)</span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>log_loss_only <span class="ot">&lt;-</span> yardstick<span class="sc">::</span><span class="fu">metric_set</span>(yardstick<span class="sc">::</span>mn_log_loss)</span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>raced <span class="ot">&lt;-</span> finetune<span class="sc">::</span><span class="fu">tune_race_anova</span>(base, race_folds,</span>
+<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>  <span class="at">grid =</span> <span class="fu">data.frame</span>(<span class="at">degree =</span> <span class="dv">1</span><span class="sc">:</span><span class="dv">3</span>), <span class="at">metrics =</span> log_loss_only)</span>
+<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a>winner <span class="ot">&lt;-</span> tune<span class="sc">::</span><span class="fu">finalize_workflow</span>(base,</span>
+<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a>  tune<span class="sc">::</span><span class="fu">select_best</span>(raced, <span class="at">metric =</span> <span class="st">&quot;mn_log_loss&quot;</span>))</span>
+<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a></span>
+<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a>compared <span class="ot">&lt;-</span> workflowsets<span class="sc">::</span><span class="fu">as_workflow_set</span>(</span>
+<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a>  <span class="at">inductive =</span> <span class="fu">calibrated_workflow</span>(winner, <span class="st">&quot;truth&quot;</span>, <span class="at">seed =</span> <span class="dv">1</span>),</span>
+<span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a>  <span class="at">cross =</span> <span class="fu">calibrated_workflow</span>(winner, <span class="st">&quot;truth&quot;</span>, <span class="at">method =</span> <span class="st">&quot;cross&quot;</span>, <span class="at">seed =</span> <span class="dv">1</span>)) <span class="sc">|&gt;</span></span>
+<span id="cb7-11"><a href="#cb7-11" tabindex="-1"></a>  workflowsets<span class="sc">::</span><span class="fu">workflow_map</span>(<span class="st">&quot;fit_resamples&quot;</span>, <span class="at">resamples =</span> race_folds,</span>
+<span id="cb7-12"><a href="#cb7-12" tabindex="-1"></a>                             <span class="at">metrics =</span> log_loss_only)</span>
+<span id="cb7-13"><a href="#cb7-13" tabindex="-1"></a>workflowsets<span class="sc">::</span><span class="fu">rank_results</span>(compared) <span class="co"># here &quot;inductive&quot; is first</span></span>
+<span id="cb7-14"><a href="#cb7-14" tabindex="-1"></a>chosen <span class="ot">&lt;-</span> workflowsets<span class="sc">::</span><span class="fu">extract_workflow</span>(compared, <span class="st">&quot;inductive&quot;</span>) <span class="sc">|&gt;</span></span>
+<span id="cb7-15"><a href="#cb7-15" tabindex="-1"></a>  generics<span class="sc">::</span><span class="fu">fit</span>(development)</span></code></pre></div>
+<p>The race has used the rows of <code>development</code> to choose the
+model, so assess the final fit on other rows. With case weights, take
+them off the winner with <code>workflows::remove_case_weights()</code>
+and add them to the calibrated workflow.</p>
+<p>A workflow with <code>adjust_venn_abers_probability()</code> or
+<code>adjust_venn_abers_numeric()</code> in its tailor can be raced
+directly: the step is learned again for every candidate, on rows that
+tune holds back. These are few: with ten folds, about 9% of the data.
+Two limits come from tune and parsnip, not from these steps:</p>
+<ul>
+<li><code>tune::fit_best()</code> stops for every tailor with a
+calibration, because it has no argument for the calibration set. Use
+<code>tune::finalize_workflow()</code>, then <code>fit()</code> with
+<code>data_calibration</code>, or <code>tune::last_fit()</code>.</li>
+<li>With xgboost 3 and parsnip up to at least 1.7.0, a search over
+<code>trees = tune()</code> scores most candidates with one tree more
+than they name, because <code>parsnip::multi_predict()</code> does. This
+matters most for small numbers of trees. Searches over other parameters
+are not affected.</li>
+</ul>
+<p>These combinations were tested with workflowsets 1.1.1, finetune
+1.3.0 and xgboost 3.2.1. stacks was not tested, neither with calibrated
+workflows nor with the tailor steps.</p>
+</div>
 <div id="extending-the-same-pattern" class="section level2">
 <h2>Extending the same pattern</h2>
 <p>For <strong>regression</strong>, use
@@ -632,9 +692,9 @@ Postprocessing method, input and split strategy stay fixed per search.
 Inspect local search counts and budgets because Cross, pairwise
 training, ensembles and full-model transfer multiply the work.</p>
 <p>Runnable larger examples are installed with the package:</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="fu">system.file</span>(<span class="st">&quot;examples&quot;</span>, <span class="fu">c</span>(<span class="st">&quot;regression-grid.R&quot;</span>, <span class="st">&quot;shared-multiclass-grid.R&quot;</span>,</span>
-<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>  <span class="st">&quot;pairwise-grid.R&quot;</span>, <span class="st">&quot;postprocessing-grid.R&quot;</span>, <span class="st">&quot;postprocessing-bayes.R&quot;</span>),</span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>  <span class="at">package =</span> <span class="st">&quot;vennabers&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="fu">system.file</span>(<span class="st">&quot;examples&quot;</span>, <span class="fu">c</span>(<span class="st">&quot;regression-grid.R&quot;</span>, <span class="st">&quot;shared-multiclass-grid.R&quot;</span>,</span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>  <span class="st">&quot;pairwise-grid.R&quot;</span>, <span class="st">&quot;postprocessing-grid.R&quot;</span>, <span class="st">&quot;postprocessing-bayes.R&quot;</span>),</span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>  <span class="at">package =</span> <span class="st">&quot;vennabers&quot;</span>)</span></code></pre></div>
 <p>For an already fixed classifier, a loss-only Log/Brier comparison
 does not need automatic tuning or a refit: predict both losses on
 separate validation rows, choose there, then pass the chosen

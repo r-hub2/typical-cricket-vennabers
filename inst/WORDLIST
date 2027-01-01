@@ -1,5 +1,6 @@
 ACM
 Abers
+CalArena
 CMD
 CMRG
 COPA
@@ -11,8 +12,10 @@ DSC
 Dimitriadis
 Elkan
 Fedorova
+finetune
 Gammerman
 Gneiting
+Holzmüller
 IVAP
 IVAR
 Isotonic
@@ -36,6 +39,7 @@ PMLR
 Personnaz
 Petej
 Platt
+postprocessed
 Postprocessing
 README
 Reconstructible
@@ -72,6 +76,7 @@ integrations
 isotonic
 ivap
 ji
+kknn
 knitr
 ldots
 le
@@ -94,6 +99,8 @@ nonfinite
 nonmissing
 nonsyntactic
 overfits
+oversample
+Oversample
 pkgdown
 pnas
 postprocessing
@@ -147,4 +154,5 @@ unsummarized
 untuned
 venn
 winsorized
+workflowsets
 xgboost

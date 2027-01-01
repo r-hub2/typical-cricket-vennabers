@@ -46,7 +46,7 @@ instead. Other software is a counter-comparison (see below), never a reference.
 | Manual multiclass one-vs-one and one-vs-rest | Main reference | `venn-abers` 1.5.4; `ovo-environment.json`, `ovr-environment.json` |
 | IVAR and CVAR components | Main reference, model-backed regression path | `venn-abers` 1.5.4; `regression-environment.json`, `cross-regression-environment.json` |
 | Inductive and Cross full-model transfer | Main reference | `venn-abers` 1.5.4; `full-model-environment.json` |
-| Sigmoid direct outputs | Procedure reference scikit-learn `_SigmoidCalibration` | scikit-learn 1.7.2 (tag `1.7.2`); `sigmoid-environment.json`, `generate-sigmoid-reference.py` |
+| Sigmoid direct outputs | Procedure reference scikit-learn `_SigmoidCalibration` | scikit-learn 1.7.2 (tag `1.7.2`); `sigmoid-environment.json`, `probability-logit-environment.json`, `generate-sigmoid-reference.py` |
 | Regression Tailor linear and numeric isotonic postprocessing, CORP graphics and the other R extensions | None | Contract and hand-worked tests only; no numerical parity statement |
 
 The Sigmoid statement covers the calibrator `_SigmoidCalibration`, not the
@@ -59,8 +59,14 @@ to logits first and prefers `predict_proba` over `decision_function`. Its
 results therefore differ from `"probability"` (by up to 0.177 on the stored
 inputs) and, where links are too large for the probability to carry them, from
 `"glm_link"` (by up to 0.135). vennabers keeps both inputs as they are; this is
-no reference deviation. Last checked on 2026-12-19 with scikit-learn 1.10.0 by
-`tools/sigmoid-reference-review.py` in the source repository.
+no reference deviation. `sigmoid_input = "probability_logit"`, new in 1.2.0,
+follows the newer path: it clips the probability to `[eps, 1 - eps]` with the
+double-precision machine epsilon and passes its logit on. Its reference values
+come from the same pinned `_SigmoidCalibration`, given these logits; on the
+stored inputs they equal the output of `CalibratedClassifierCV` 1.10.0 for a
+classifier with only `predict_proba` bit for bit. Last checked on 2027-01-01
+with scikit-learn 1.10.0 by `tools/sigmoid-reference-review.py` in the source
+repository.
 
 - Classification cores: maximum absolute difference `1e-10`, no relative part.
   The `1e-6` input row-sum check (`1e-8` in 1.0.0) is a separate validation
@@ -117,20 +123,24 @@ Tests are in `tests/testthat` of the source package (installed with
 | Moderated Inductive regression (IVAR) with m/epsilon | N, E, D | `test-inductive-regression.R`, `test-regression-parity.R`; `extdata/regression-*`; `examples/inductive-regression.R`. Components come from the model-backed Python path; the manual regression interface itself is an R extension without a public Python wrapper (E). 1,099 valid reference rows compare directly; the defective reference lower scan is replaced by the reflected valid upper component, and where both merger weights vanish R returns the midpoint of the bounds. There the reference's Formula 6 is 0/0: it returns NaN, or, when roundoff leaves its weights nonzero, the surviving weight's endpoint or a roundoff-weighted mix (D). |
 | Cross regression (CVAR) with fold results | E, N | `test-cross-regression.R`, `test-cross-regression-parity.R`; `extdata/cross-regression-*`; `examples/cross-regression.R`. No public Python manual CVAR exists; fold components are pinned IVAR components followed by an equal-weight mean. Bounds are descriptive, not intervals. |
 | Shared trained workflows: binary, OvO, OvR and regression, Inductive or Cross | T, R, E | `test-calibrated-workflow.R`, `test-cross-workflow.R`, `test-multiclass-workflow.R`, `test-cross-multiclass-workflow.R`, `test-regression-workflow.R`, `test-local-plans.R`, `test-integration-processes.R`; `examples/calibrated-workflow.R`. One shared multiclass model and trained OvR are R extensions, not Python training parity (E). |
-| Own models through `model_adapter()` callbacks | R, L | `test-model-adapter.R`, `test-model-adapter-compositions.R`, `test-model-adapter-processes.R`; `examples/model-adapter.R`. R-native counterpart to passing an arbitrary Python estimator: user `fit(x, y)` and `predict(object, new_data)` functions form an unfitted parsnip specification inside the existing workflow lifecycle (Inductive/Cross, matched/full, outer resampling, frozen adoption, saved fits and workers), with probability columns aligned by original class name (R). The same callbacks carry pairwise OvO on each pair's rows and two original levels, Sigmoid probability, Tailor logistic/multinomial/linear and numeric isotonic postprocessing on B with holdout or inner ensembles, and Grid/Bayes searches over calibration and recipe parameters, each matching the native engine; a tuned adapter fit replays on workers and in a fresh process (R). No T: learning only from the local `x`/`y` is a user contract the package cannot check. `sigmoid_input = "glm_link"` requires the native GLM engine, callback state with its own save/restore procedure (external handles) is not covered, and callbacks expose no tunable or replaceable parameters: grid columns or `update()` arguments for the adapter are rejected (L). |
-| Fixed engine options and model-internal validation | R, L | `test-engine-options.R`, `test-base-case-weights.R`; `examples/engine-options.R`. R-native counterpart to Python fit kwargs that configure the estimator: fixed options in the model specification and `parsnip::set_engine()` reach every local fit (Inductive/Cross sources, class pairs, Full1 and postprocessing B, also in inner ensembles), each on its own rows; native XGBoost early stopping (`stop_iter` with `validation`) translates to a validation share split from each local fit's prepared rows (R). xgboost is not a dependency; `tools/xgboost-early-stopping.R` in the source repository runs the real fits and checks local rows, early stopping and the fold, pair or B/P context of an invalid setting. No T: internal validation follows the local data roles, not a reference procedure. Extra fit arguments to `calibrated_workflow()` or `fit()` are rejected; general Python fit kwargs, per-row fit data (weights, offsets) and an external `eval_set` are not supported (L). A base workflow with case weights from `workflows::add_case_weights()` is an error ("The base workflow must not carry case weights"), and so is a base recipe with a column in the role `case_weights`; `calibrate_workflow()` adopts a workflow fitted with case weights, and its calibrator learns unweighted (L). |
+| Own models through `model_adapter()` callbacks | R, L | `test-model-adapter.R`, `test-model-adapter-compositions.R`, `test-model-adapter-processes.R`, `test-adapter-case-weights.R`; `examples/model-adapter.R`. R-native counterpart to passing an arbitrary Python estimator: user `fit(x, y)` and `predict(object, new_data)` functions form an unfitted parsnip specification inside the existing workflow lifecycle (Inductive/Cross, matched/full, outer resampling, frozen adoption, saved fits and workers), with probability columns aligned by original class name (R). The same callbacks carry pairwise OvO on each pair's rows and two original levels, Sigmoid probability, Tailor logistic/multinomial/linear and numeric isotonic postprocessing on B with holdout or inner ensembles, and Grid/Bayes searches over calibration and recipe parameters, each matching the native engine; a tuned adapter fit replays on workers and in a fresh process (R). A `fit` with an argument `weights` receives the case weights of its rows as plain numbers; without that argument a weighted fit stops (R, L). No T: learning only from the local `x`/`y` is a user contract the package cannot check. `sigmoid_input = "glm_link"` requires the native GLM engine, callback state with its own save/restore procedure (external handles) is not covered, and callbacks expose no tunable or replaceable parameters: grid columns or `update()` arguments for the adapter are rejected (L). |
+| Fixed engine options and model-internal validation | R, L | `test-engine-options.R`; `examples/engine-options.R`. R-native counterpart to Python fit kwargs that configure the estimator: fixed options in the model specification and `parsnip::set_engine()` reach every local fit (Inductive/Cross sources, class pairs, Full1 and postprocessing B, also in inner ensembles), each on its own rows; native XGBoost early stopping (`stop_iter` with `validation`) translates to a validation share split from each local fit's prepared rows (R). xgboost is not a dependency; `tools/xgboost-early-stopping.R` in the source repository runs the real fits and checks local rows, early stopping and the fold, pair or B/P context of an invalid setting. No T: internal validation follows the local data roles, not a reference procedure. Extra fit arguments to `calibrated_workflow()` or `fit()` are rejected; general Python fit kwargs, offsets and an external `eval_set` are not supported (L). |
+| Case weights in the fits of preprocessing and base model | E | `test-case-weights.R`, `test-base-case-weights.R`, `test-frozen-case-weights.R`, `test-adapter-case-weights.R`, `test-schema-case-weights.R`, `test-tuning-case-weights.R`, `test-tuning-case-weights-audit.R`, `test-tuning-case-weights-pairwise.R`, `test-tuning-case-weights-pairwise-grid.R`, `test-tuning-case-weights-pairwise-bayes.R`. No Python counterpart: the main reference passes `**kwargs` uncut to every estimator fit, so that a `sample_weight` per row fails in the proper-training and fold fits. Here `hardhat::importance_weights()` are declared on the calibrated workflow with `workflows::add_case_weights()`. They reach the source models, class pairs, Full1, postprocessing B and every candidate of a Grid or Bayes search, each with the weights of its own rows. Calibration, postprocessing P and the selection scores count every row once. `frequency_weights()`, weights on the base workflow, and a base recipe with a column in the role `case_weights` that the calibrated workflow does not name are errors. `calibrate_workflow()` adopts a workflow fitted with case weights and learns unweighted; it ignores and notes `importance_weights()` in the calibration data and refuses `frequency_weights()`. One weighted Inductive case is compared with MAPIE under "Counter-comparisons" below, which is no parity statement. |
 | Complete outer resampling, last_fit and native scoring | R | `test-outer-resampling.R`, `test-outer-identities.R`, `test-matched-last-fit.R`; `examples/calibrated-resampling.R`, `examples/check-encoded-evaluation.R`. Exact `(id, id2, .row, .config)` coverage is checked, not only a metric table. |
 | Automatic, explicit and ordered reference splits | T | `test-reference-splits.R`, `test-local-plans.R`; `examples/reference-splits.R`. Paper-style ordered holdouts illustrate data roles; they do not reproduce paper benchmarks. |
 | Independent Inductive training and calibration sizes | T, R, D, L | `test-inductive-sizes.R`; `test-inductive-sizes-processes.R`; `examples/inductive-sizes.R`. `training_size`/`calibration_size` follow sklearn's `train_size`/`test_size` rounding on the local rows (training floor, calibration ceiling, whole numbers exact, missing size as complement). Unassigned rows stay out of source training, B/P and calibration and join the F of Full1, as in the reference; pairwise multiclass resolves the sizes on each class pair, as the reference does per pair (T). R-native arguments of `calibrated_workflow()`, stored `unassigned` positions (per pair) and resolved counts; calibration selection resolves on the final-fit F (R). Stratified draws allocate exact totals per class by largest remainders, rows are not drawn identically to sklearn, and Full1 exists only with `prediction_model = "full"` (D). Absolute row counts are rejected in searches with Venn-Abers candidates (calibration and joint model searches), whose candidates resolve the sizes on resample rows; proportions are accepted there and two-stage model searches accept both (L). |
-| Reversible schema encoding of special names | R | `test-schema.R`, `test-schema-workflow.R`, `test-schema-resampling.R`, `test-schema-multiclass-regression.R`, `test-schema-processes.R`; `examples/encoded-binary.R`, `examples/encoded-multiclass-regression.R`. |
+| Reversible schema encoding of special names | R | `test-schema.R`, `test-schema-workflow.R`, `test-schema-resampling.R`, `test-schema-multiclass-regression.R`, `test-schema-processes.R`, `test-schema-case-weights.R`; `examples/encoded-binary.R`, `examples/encoded-multiclass-regression.R`. A column of case weights is no part of the schema. |
 | Calibration of existing predictions and frozen workflows | N, E | Manual cores above (N); `test-frozen-workflow.R`, `test-frozen-evaluation.R`, `test-frozen-schema.R`, `test-frozen-multiclass-regression.R`, `test-frozen-processes.R`; `examples/frozen-binary.R`, `examples/frozen-multiclass-regression.R`, `examples/frozen-schema.R`. Direct adoption of a fitted workflow is an R extension (E). |
 | Python-style pairwise OvO training | T | `test-pairwise-workflow.R`, `test-pairwise-cross-workflow.R`, `test-pairwise-processes.R`; `examples/pairwise-inductive.R`, `examples/pairwise-cross.R`. Each class pair has its own models and local plans. |
 | Inductive and Cross full-model transfer | T, N | `test-full-model-workflow.R`, `test-full-pairwise-workflow.R`, `test-full-multiclass-workflow.R`, `test-full-regression-workflow.R`, `test-full-multiclass-processes.R`, `test-full-regression-processes.R`; `extdata/full-model-reference.csv`; `examples/full-model-workflow.R`, `examples/full-multiclass-workflow.R`, `examples/full-regression-workflow.R`. Full models do not inherit split-calibration guarantees. |
 | Joint and two-stage Grid selection without postprocessing | E | `test-binary-grid.R`, `test-multiclass-grid.R`, `test-pairwise-grid.R`, `test-pairwise-grid-cache.R`, `test-pairwise-grid-outer.R`, `test-regression-grid.R`, `test-tuning-plan.R`, `test-tuning-score.R`, `test-tuning-replay-grid-binary.R`; `examples/binary-grid.R`, `examples/shared-multiclass-grid.R`, `examples/pairwise-grid.R`, `examples/regression-grid.R`. All 40 cells of the training matrix. Fold names do not influence the selection: `test-fold-names.R`. |
 | Joint and two-stage Bayes selection without postprocessing | E | `test-binary-bayes.R`, `test-multiclass-bayes.R`, `test-pairwise-bayes.R`, `test-regression-bayes.R`, `test-tuning-replay-bayes-binary.R`; `examples/shared-multiclass-bayes.R`, `examples/pairwise-bayes.R`, `examples/regression-bayes.R`. All 40 cells of the training matrix. |
-| Sigmoid holdouts and inner ensembles | N, E, D | `test-sigmoid-holdout.R`, `test-sigmoid-processes.R`, `test-binary-ensemble.R`; `extdata/sigmoid-reference.csv`, `extdata/sigmoid-line-search.csv`; `examples/sigmoid-holdout.R`, `examples/binary-ensemble.R`. Direct outputs match sklearn's smoothed-target fit within `1e-7` on identical inputs; constant P keeps the exact zero-slope solution (D). The composition itself is an R extension (E). |
+| Sigmoid holdouts and inner ensembles | N, E, D | `test-sigmoid-holdout.R`, `test-sigmoid-processes.R`, `test-binary-ensemble.R`; `extdata/sigmoid-reference.csv`, `extdata/sigmoid-line-search.csv`, `extdata/probability-logit-reference.csv`; `examples/sigmoid-holdout.R`, `examples/binary-ensemble.R`. Direct outputs match sklearn's smoothed-target fit within `1e-7` on identical inputs, for probabilities, their clipped logits and GLM links; constant P keeps the exact zero-slope solution (D). The composition itself is an R extension (E). |
 | Tailor logistic holdouts and ensembles | E | `test-tailor-holdout.R`, `test-tailor-logistic-contract.R`, `test-tailor-processes.R`, `test-tailor-boundary.R`, `test-multiclass-ensemble.R`; `examples/tailor-holdout.R`, `examples/multiclass-ensemble.R`. Python has no tidymodels postprocessing. |
 | Tailor multinomial holdouts and ensembles | E, L | `test-tailor-multiclass.R`, `test-tailor-multinomial-compositions.R`, `test-tailor-multiclass-processes.R`; `examples/tailor-multiclass-holdout.R`, `examples/multiclass-ensemble.R`. The P fit uses probably's fixed 100 `nnet::multinom()` iterations; weakly informative inputs can fail to converge, and the composition then fails completely with context (L, maintainer decision of 2026-10-04). |
+| Venn-Abers step of a tailor for class probabilities | R, E | `test-tailor-component.R`, `test-tailor-component-processes.R`; `examples/tailor-venn-abers.R`. `adjust_venn_abers_probability()` returns the values of the manual Inductive cores above on the same predictions, for binary, OvO and OvR, both losses and `precision`; compared for identity. |
+| Venn-Abers step of a tailor for numeric predictions | R, E | `test-tailor-component-numeric.R`, `test-tailor-component-processes.R`; `examples/tailor-venn-abers.R`. `adjust_venn_abers_numeric()` returns the values of the manual Inductive regression core above on the same predictions, for the default, `m` and `epsilon`; compared for identity. |
+| Venn-Abers calibration of probably | R, E | `test-probably-component.R`, `test-probably-component-processes.R`; `examples/tailor-venn-abers.R`. `cal_estimate_venn_abers()` with `probably::cal_apply()` returns the values of the two rows above, which share its code, and of the manual Inductive cores, for every option; compared for identity. |
 | Pairwise OvO postprocessing | E | `test-pairwise-postprocessing.R`, `test-pairwise-postprocessing-contract.R`, `test-pairwise-postprocessing-processes.R`; `examples/pairwise-postprocessing.R`. |
 | Regression Tailor linear and numeric isotonic postprocessing | E | `test-tailor-regression.R`, `test-tailor-regression-processes.R`, `test-isotonic-regression.R`, `test-isotonic-regression-processes.R`, `test-regression-ensemble.R`, `test-regression-postprocessing-compositions.R`; `examples/tailor-regression-holdout.R`, `examples/isotonic-regression-holdout.R`, `examples/regression-ensemble.R`. Neither method has a binding reference (see the reference table), so there is no numerical parity statement. Isotonic values are designed like sklearn's `IsotonicRegression(out_of_bounds = "clip")` and are checked against hand-worked values, not against a stored Python fixture. |
 | The 80 fixed postprocessing compositions | E | `test-full-postprocessing.R`, `test-full-postprocessing-processes.R`; `examples/full-postprocessing.R`. Method x holdout/ensemble x Inductive/Cross x matched/full, each with native outer evaluation, last_fit and fresh RDS prediction. |
@@ -158,13 +168,15 @@ MAPIE and calibrated-explanations are compared by
 randomized sets) with 17,444 new rows, the 105 Cross cases with their folds
 (2,520 rows), and 33 one-vs-one/one-vs-rest cases with two to four classes
 (372 rows), for Cross with a shared two-fold plan. Precision is `NULL`, 0, 2,
--1 and 4, tolerance `1e-10` absolute. As a control, the main reference matches
+-1 and 4, tolerance `1e-10` absolute. One further MAPIE case trains its base
+model with case weights, see below. As a control, the main reference matches
 vennabers everywhere (at most `1.22e-15`) when multiclass rows are normalized as
 vennabers normalizes them; MAPIE and the main reference do not normalize rows
-themselves. Last checked on 2026-10-29 at the 1.1 minor checkpoint with the
-vennabers 1.1 development sources, R 4.6.1 and Python 3.12 (NumPy 2.5.4) on
-macOS arm64; the earlier runs on 2026-10-25 with vennabers 1.0.0 and on
-2026-10-28 gave identical results.
+themselves. Last checked on 2027-01-01 at the 1.2 minor checkpoint with the
+vennabers 1.2 development sources, R 4.6.1 and Python 3.12 (NumPy 2.5.4) on
+macOS arm64; the earlier runs with calibrated-explanations 1.0.2, on 2026-10-25
+with vennabers 1.0.0, on 2026-10-28 and on 2026-10-29 at the 1.1 minor
+checkpoint, gave identical results.
 
 ### MAPIE
 
@@ -177,7 +189,8 @@ macOS arm64; the earlier runs on 2026-10-25 with vennabers 1.0.0 and on
 - **Compared:** `VennAbersCalibrator(cv = "prefit")`, the private core, the
   Inductive and Cross calibrators over stored per-fold arrays (binary and
   one-vs-one) and the private one-vs-rest function; lower and upper values, Log
-  and Brier points, class decisions.
+  and Brier points, class decisions. With case weights, one Inductive binary
+  case through MAPIE's public `fit(sample_weight = )`.
 - **Result:** The lower value matches everywhere. The upper value differs
   exactly where a new score lies above the largest (rounded) calibration
   score: MAPIE returns the last slope of the convex minorant there instead
@@ -194,21 +207,43 @@ macOS arm64; the earlier runs on 2026-10-25 with vennabers 1.0.0 and on
   ties: at a Log point of exactly 0.5, MAPIE's formula (like the main
   reference's) gives `0x1.fffffffffffffp-2` and class 0, while vennabers gives
   0.5 and the event.
-- **Not comparable:** MAPIE's own training paths (its own splits, `shuffle`
-  on by default where the main reference has it off, per-pair folds in Cross
-  multiclass), its public one-vs-rest, Brier on the prefit path, and
-  regression, which MAPIE does not offer.
+- **Case weights:** MAPIE gives each model fit the weights of its own rows and
+  leaves the calibrator unweighted, as `calibrated_workflow()` does. In one
+  generated case (400 training, 200 calibration and 300 new rows, positive
+  weights that are no counts, `precision = NULL`, the same split in both)
+  each package trains its own unpenalized logistic regression, with `glm()`
+  and with scikit-learn. The model scores agree within `3.4e-15` and the lower
+  values within `1.2e-16`. The upper values, Log and Brier points agree within
+  `2.3e-16`, except in the 26 new rows above the largest calibration score,
+  which show the difference explained above (up to 0.077 in the upper value);
+  with the added line they agree too. Two differences concern the use of
+  weights. MAPIE passes them through scikit-learn's `OneVsOneClassifier`, which
+  refuses them by default: the call works only with
+  `sklearn.set_config(enable_metadata_routing=True)` and a base model with
+  `set_fit_request(sample_weight=True)`. And MAPIE removes rows of weight 0
+  before its split, so they leave the calibration set too, while vennabers
+  counts every calibration row once. With weight 0 on 50 of the 200
+  calibration rows, vennabers returns unchanged values and MAPIE those of the
+  other 150 rows, again except above the largest of their scores. One case is
+  no evidence for Cross, multiclass or other models with weights.
+- **Not comparable:** MAPIE's own training paths beyond that case (its own
+  splits, `shuffle` on by default where the main reference has it off, per-pair
+  folds in Cross multiclass), its public one-vs-rest, Brier on the prefit path,
+  and regression, which MAPIE does not offer.
 - **Switching:** `cv = "prefit"` corresponds to `venn_abers()` on existing
   predictions. MAPIE's prefit path silently ignores `loss` and returns Log
   even for `"brier"`; vennabers applies `loss`. Above the largest calibration
   score, vennabers returns the upper value 1, as the main reference does. Two
   classes take MAPIE's binary path; see "Two-class factor truth".
+  `sample_weight` corresponds to `hardhat::importance_weights()` named with
+  `workflows::add_case_weights()`; remove rows of weight 0 yourself if they
+  must not calibrate.
 
 ### calibrated-explanations
 
-- **Version:** calibrated-explanations 1.0.2, tag `v1.0.2`, commit
-  `609d7b728b76b7bfc1e831a9ca7986689c1b43d1`; module SHA-256
-  `830ee7f559567cb6ff59cca7bb2befaa39967594289641db283a9611e30c9e5d`
+- **Version:** calibrated-explanations 1.1.3, tag `v1.1.3`, commit
+  `66972b716e55933867a579964fbcdcdf1514819e`; module SHA-256
+  `87bd0b435f888b7f6aa43cd9630a0f9a11da529ccf047b95b7074abe23edf326`
   (`calibrated_explanations/calibration/venn_abers.py`). The wheel has
   Windows line ends; otherwise the module is the file of that commit.
 - **Compared:** `calibration.VennAbers` with stored calibration probabilities
@@ -220,14 +255,16 @@ macOS arm64; the earlier runs on 2026-10-25 with vennabers 1.0.0 and on
   most `2.22e-16`; not bitwise, like the main reference below), with two
   explained differences. A calibration set holding only label 1 is recoded to
   label 0 and calibrated as all negative (a defect; 98 of 707 sets, 2,387 rows,
-  up to 0.99). Classes come from `np.round()`, so a point of 0.5 gives class 0
-  (a rule difference; 647 rows). Multiclass is one-vs-rest with Log:
-  `normalization = "simplex"` matches `method = "ovr"` in classes and, within
-  `1.67e-16`, in points and bounds. The default `"scale"` also divides the
-  bounds by the row sum of the points, so its bounds are not Venn-Abers values.
+  up to 0.99). Version 1.1.3 corrects this for regression thresholds only; its
+  public `calibrate()` rejects a classification set with one label. Classes
+  come from `np.round()`, so a point of 0.5 gives class 0 (a rule difference;
+  647 rows). Multiclass is one-vs-rest with Log: `normalization = "simplex"`
+  matches `method = "ovr"` in classes and, within `1.67e-16`, in points and
+  bounds. The default `"scale"` also divides the bounds by the row sum of the
+  points, so its bounds are not Venn-Abers values.
 - **Not comparable:** Brier, Cross, one-vs-one and unrounded calibration;
-  Mondrian categories, difficulty scaling and probabilistic regression
-  `P(y <= t)`, which vennabers does not offer.
+  Mondrian categories, difficulty scaling, out-of-bag calibration and
+  probabilistic regression `P(y <= t)`, which vennabers does not offer.
 - **Switching:** the binary default corresponds to
   `venn_abers(truth, probability, precision = 4)`, multiclass to
   `method = "ovr"` with `normalization = "simplex"`. At a point of exactly 0.5
@@ -246,8 +283,8 @@ macOS arm64; the earlier runs on 2026-10-25 with vennabers 1.0.0 and on
   (`fast_ivap/sklearn.py`), identical to the files of that commit; the
   compiled core comes from the wheel. MIT licence (Paolo Toccaceli, Royal
   Holloway, University of London); installed only in the temporary
-  environment, no code is taken over. Last checked on 2026-10-29 at the 1.1
-  minor checkpoint with the vennabers 1.1 development sources, R 4.6.1 and
+  environment, no code is taken over. Last checked on 2027-01-01 at the 1.2
+  minor checkpoint with the vennabers 1.2 development sources, R 4.6.1 and
   Python 3.12 (NumPy 2.5.4) on macOS arm64, by
   `tools/counter-comparison-fast-ivap.py`; the first run on 2026-10-28 gave
   identical results.
@@ -303,8 +340,8 @@ macOS arm64; the earlier runs on 2026-10-25 with vennabers 1.0.0 and on
 ### reliabilitydiag
 
 - **Version:** reliabilitydiag 0.2.1 from CRAN, with dplyr 1.2.1 and tibble
-  3.3.1 and without monotone. Last checked on 2026-10-29 at the 1.1 minor
-  checkpoint with the vennabers 1.1 development sources, R 4.6.1 on macOS
+  3.3.1 and without monotone. Last checked on 2027-01-01 at the 1.2 minor
+  checkpoint with the vennabers 1.2 development sources, R 4.6.1 on macOS
   arm64, by `tools/corp-parity-reliabilitydiag.R`; the first run on 2026-10-21
   with vennabers 1.0.0 gave identical results.
 - **Compared:** the CORP estimate and both resampling bands of `corp_plot()`
@@ -355,7 +392,9 @@ are not deviations of a reference (no D entry), and NEWS lists each one under
   recipes assigns by itself to a weight column, was accepted in the same way:
   recipe steps could learn weighted while the engine did not, and `predict()`
   needed the column. It is now an error too, at the same two points, that
-  names the column (in NEWS under "New errors"). Evidence: `test-base-case-weights.R`.
+  names the column (in NEWS under "New errors"). From 1.2.0 such a recipe works
+  if the calibrated workflow names the same column with `add_case_weights()`;
+  otherwise `fit()` stops. Evidence: `test-base-case-weights.R`, `test-case-weights.R`.
 - **Extended-precision row sums in multiclass (vennabers 1.0.0, corrected in
   1.1.0).** The one-vs-one pair score, the one-vs-rest normalization and the
   one-vs-one coupling summed rows with `rowSums()`, which adds in 80-bit

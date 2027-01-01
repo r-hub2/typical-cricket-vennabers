@@ -9,10 +9,6 @@ panel_coordinates <- function(draw) {
 testthat::test_that("fit diagnoses draw binary and Cross calibration maps", {
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-error <- function(expr, pattern) {
-  result <- tryCatch({force(expr); NULL}, error = identity)
-  stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
-}
 path <- tempfile(fileext = ".pdf")
 grDevices::pdf(path)
 on.exit({ grDevices::dev.off(); unlink(path) })
@@ -77,17 +73,17 @@ for (loss in c("log", "brier")) {
 }
 
 # A failing draw restores the grid as well.
-error(plot(fit, c("map", "width"), ylim = "bad"), "'ylim'")
+expect_error_text(plot(fit, c("map", "width"), ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
 # Choices are validated like other options.
 for (bad in list(character(), c("map", "map"), "fit", NA_character_, c("map", NA), 1, list("map"))) {
-  error(plot(fit, which = bad), "`which` must be one or more distinct values of: map, width.")
-  error(plot(cross, which = bad), "`which` must be one or more distinct values of: map, width.")
+  expect_error_text(plot(fit, which = bad), "`which` must be one or more distinct values of: map, width.")
+  expect_error_text(plot(cross, which = bad), "`which` must be one or more distinct values of: map, width.")
 }
 for (bad in list("hinge", c("log", "brier"), NA_character_, 1)) {
-  error(plot(fit, loss = bad), "`loss` must be one of: log, brier.")
-  error(plot(cross, loss = bad), "`loss` must be one of: log, brier.")
+  expect_error_text(plot(fit, loss = bad), "`loss` must be one of: log, brier.")
+  expect_error_text(plot(cross, loss = bad), "`loss` must be one of: log, brier.")
 }
 
 # Fits without a stored calibration map stop clearly.
@@ -95,14 +91,14 @@ stored <- "`x` has no stored calibration map (`knots`, `lower`, `upper`); refit 
 for (field in c("knots", "lower", "upper")) {
   old <- fit
   old[[field]] <- NULL
-  error(plot(old), stored)
+  expect_error_text(plot(old), stored)
   old_cross <- cross
   old_cross$calibrators[[2L]][[field]] <- NULL
-  error(plot(old_cross), stored)
+  expect_error_text(plot(old_cross), stored)
 }
 old_cross <- cross
 old_cross$calibrators <- NULL
-error(plot(old_cross), stored)
+expect_error_text(plot(old_cross), stored)
 
 testthat::expect_true(TRUE)
 })
@@ -110,10 +106,6 @@ testthat::expect_true(TRUE)
 testthat::test_that("fit diagnoses draw one panel per multiclass subproblem", {
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-error <- function(expr, pattern) {
-  result <- tryCatch({force(expr); NULL}, error = identity)
-  stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
-}
 path <- tempfile(fileext = ".pdf")
 grDevices::pdf(path)
 layout <- graphics::par("mfrow")
@@ -207,19 +199,19 @@ coordinates <- panel_coordinates(function(record) {
 })
 assert_conditions(length(coordinates) == 3L,
                   all(vapply(coordinates, function(usr) identical(usr[1:2], c(.2, .8)), TRUE)))
-error(plot(fit, ylim = "bad"), "'ylim'")
+expect_error_text(plot(fit, ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
 # Fits without stored subproblem maps stop clearly.
 stored <- "`x` has no stored calibration map (`knots`, `lower`, `upper`); refit it with vennabers 1.0.0 or later."
 old <- fit
 old$calibrators[[2L]]$knots <- NULL
-error(plot(old), stored)
+expect_error_text(plot(old), stored)
 old$calibrators <- NULL
-error(plot(old), stored)
+expect_error_text(plot(old), stored)
 old <- cross_venn_abers(truth, probability, fold = fold, method = "ovo")
 old$calibrators[[3L]]$calibrators[[1L]]$upper <- NULL
-error(plot(old, "width"), stored)
+expect_error_text(plot(old, "width"), stored)
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
 testthat::expect_true(TRUE)
@@ -228,10 +220,6 @@ testthat::expect_true(TRUE)
 testthat::test_that("fit diagnoses draw regression maps over the knot range", {
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-error <- function(expr, pattern) {
-  result <- tryCatch({force(expr); NULL}, error = identity)
-  stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
-}
 path <- tempfile(fileext = ".pdf")
 grDevices::pdf(path)
 on.exit({ grDevices::dev.off(); unlink(path) })
@@ -305,17 +293,17 @@ for (id in cross$folds) assert_conditions(identical(range(narrow$score[narrow$fo
 
 # `loss` belongs to classification.
 for (bad in list("log", "brier", NULL)) {
-  error(plot(fit, loss = bad), "Regression does not accept `loss`.")
-  error(plot(cross, loss = bad), "Regression does not accept `loss`.")
+  expect_error_text(plot(fit, loss = bad), "Regression does not accept `loss`.")
+  expect_error_text(plot(cross, loss = bad), "Regression does not accept `loss`.")
 }
 
 # A failing draw restores the grid as well, and `which` is validated.
-error(plot(fit, c("map", "width"), ylim = "bad"), "'ylim'")
-error(plot(cross, c("map", "width"), ylim = "bad"), "'ylim'")
+expect_error_text(plot(fit, c("map", "width"), ylim = "bad"), "'ylim'")
+expect_error_text(plot(cross, c("map", "width"), ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 for (bad in list(character(), c("map", "map"), "fit", NA_character_)) {
-  error(plot(fit, which = bad), "`which` must be one or more distinct values of: map, width.")
-  error(plot(cross, which = bad), "`which` must be one or more distinct values of: map, width.")
+  expect_error_text(plot(fit, which = bad), "`which` must be one or more distinct values of: map, width.")
+  expect_error_text(plot(cross, which = bad), "`which` must be one or more distinct values of: map, width.")
 }
 
 # Fits without a stored calibration map stop clearly.
@@ -323,14 +311,14 @@ stored <- "`x` has no stored calibration map (`knots`, `lower`, `upper`); refit 
 for (field in c("knots", "lower", "upper")) {
   old <- fit
   old[[field]] <- NULL
-  error(plot(old), stored)
+  expect_error_text(plot(old), stored)
   old_cross <- cross
   old_cross$calibrators[[2L]][[field]] <- NULL
-  error(plot(old_cross), stored)
+  expect_error_text(plot(old_cross), stored)
 }
 old_cross <- cross
 old_cross$calibrators <- NULL
-error(plot(old_cross), stored)
+expect_error_text(plot(old_cross), stored)
 
 testthat::expect_true(TRUE)
 })

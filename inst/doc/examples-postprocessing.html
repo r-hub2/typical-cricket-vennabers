@@ -365,6 +365,8 @@ ensembles</a></li>
 <li><a href="#pairwise-postprocessing" id="toc-pairwise-postprocessing">Pairwise OvO postprocessing</a></li>
 <li><a href="#full-postprocessing" id="toc-full-postprocessing">Full-model postprocessing
 compositions</a></li>
+<li><a href="#tailor-venn-abers" id="toc-tailor-venn-abers">Venn-Abers
+in a tailor or with probably</a></li>
 </ul>
 </div>
 
@@ -374,6 +376,8 @@ ensembles, pairwise OvO and full prediction compositions. Install the
 optional workflow and assessment packages used in each script; Tailor
 examples additionally use <code>tailor</code> and
 <code>probably</code>.</p>
+<p>The last example is the other way round: there Venn-Abers itself is a
+step of a tailor, or a calibration of probably.</p>
 <p>Start with <code>vignette(&quot;workflows&quot;, package = &quot;vennabers&quot;)</code>
 for the step-by-step guide. <code>?vennabers_examples</code> indexes all
 four example collections.</p>
@@ -397,6 +401,8 @@ ensembles</a></li>
 postprocessing</a></li>
 <li><a href="#full-postprocessing">Full-model postprocessing
 compositions</a></li>
+<li><a href="#tailor-venn-abers">Venn-Abers in a tailor or with
+probably</a></li>
 </ul>
 </div>
 <div id="running-an-example" class="section level2">
@@ -458,7 +464,7 @@ assessment.</p>
 <span id="cb2-40"><a href="#cb2-40" tabindex="-1"></a>      <span class="fu">stopifnot</span>(<span class="fu">all</span>(<span class="fu">abs</span>(m<span class="sc">$</span>.estimate <span class="sc">-</span> values[m<span class="sc">$</span>.metric]) <span class="sc">&lt;=</span> <span class="dv">1</span>e<span class="sc">-</span><span class="dv">10</span>))</span>
 <span id="cb2-41"><a href="#cb2-41" tabindex="-1"></a>    }</span>
 <span id="cb2-42"><a href="#cb2-42" tabindex="-1"></a>  }</span>
-<span id="cb2-43"><a href="#cb2-43" tabindex="-1"></a>  <span class="cf">for</span> (input <span class="cf">in</span> <span class="fu">c</span>(<span class="st">&quot;probability&quot;</span>, <span class="st">&quot;glm_link&quot;</span>)) <span class="cf">for</span> (method <span class="cf">in</span> <span class="fu">c</span>(<span class="st">&quot;inductive&quot;</span>, <span class="st">&quot;cross&quot;</span>)) <span class="cf">for</span> (event <span class="cf">in</span> <span class="fu">c</span>(<span class="st">&quot;first&quot;</span>, <span class="st">&quot;second&quot;</span>)) {</span>
+<span id="cb2-43"><a href="#cb2-43" tabindex="-1"></a>  <span class="cf">for</span> (input <span class="cf">in</span> <span class="fu">c</span>(<span class="st">&quot;probability&quot;</span>, <span class="st">&quot;glm_link&quot;</span>, <span class="st">&quot;probability_logit&quot;</span>)) <span class="cf">for</span> (method <span class="cf">in</span> <span class="fu">c</span>(<span class="st">&quot;inductive&quot;</span>, <span class="st">&quot;cross&quot;</span>)) <span class="cf">for</span> (event <span class="cf">in</span> <span class="fu">c</span>(<span class="st">&quot;first&quot;</span>, <span class="st">&quot;second&quot;</span>)) {</span>
 <span id="cb2-44"><a href="#cb2-44" tabindex="-1"></a>    post <span class="ot">&lt;-</span> <span class="fu">list</span>(<span class="at">method =</span> <span class="st">&quot;sigmoid&quot;</span>, <span class="at">strategy =</span> <span class="st">&quot;holdout&quot;</span>, <span class="at">prop =</span> <span class="fl">.3</span>, <span class="at">sigmoid_input =</span> input)</span>
 <span id="cb2-45"><a href="#cb2-45" tabindex="-1"></a>    spec <span class="ot">&lt;-</span> vennabers<span class="sc">::</span><span class="fu">calibrated_workflow</span>(base, <span class="st">&quot;truth&quot;</span>, <span class="at">method =</span> method, <span class="at">event_level =</span> event,</span>
 <span id="cb2-46"><a href="#cb2-46" tabindex="-1"></a>      <span class="at">seed =</span> <span class="dv">42</span>, <span class="at">postprocessing =</span> post)</span>
@@ -1288,6 +1294,96 @@ full-composition B/P plans.</p>
 <span id="cb11-115"><a href="#cb11-115" tabindex="-1"></a>  }</span>
 <span id="cb11-116"><a href="#cb11-116" tabindex="-1"></a>  <span class="fu">stopifnot</span>(<span class="fu">length</span>(cases) <span class="sc">==</span> <span class="dv">80</span><span class="dt">L</span>)</span>
 <span id="cb11-117"><a href="#cb11-117" tabindex="-1"></a>}</span></code></pre></div>
+</div>
+<div id="tailor-venn-abers" class="section level2">
+<h2>Venn-Abers in a tailor or with probably</h2>
+<p><code>tailor-venn-abers.R</code>: Calibrate class probabilities and
+numeric predictions with a tailor step or
+<code>cal_estimate_venn_abers()</code>, check the values against the
+manual functions and compare with the uncalibrated model.</p>
+<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="co"># Venn-Abers as a step of a tailor and as a calibration of probably. Run with an</span></span>
+<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a><span class="co"># installed vennabers and the optional packages below. The model learns on the</span></span>
+<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a><span class="co"># training rows, the calibrator on the calibration rows, and the assessment rows</span></span>
+<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a><span class="co"># reach neither.</span></span>
+<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a><span class="cf">if</span> (<span class="fu">all</span>(<span class="fu">vapply</span>(<span class="fu">c</span>(<span class="st">&quot;vennabers&quot;</span>, <span class="st">&quot;tailor&quot;</span>, <span class="st">&quot;probably&quot;</span>, <span class="st">&quot;tune&quot;</span>, <span class="st">&quot;yardstick&quot;</span>, <span class="st">&quot;workflows&quot;</span>,</span>
+<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a>                 <span class="st">&quot;parsnip&quot;</span>, <span class="st">&quot;rsample&quot;</span>, <span class="st">&quot;withr&quot;</span>),</span>
+<span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a>               requireNamespace, <span class="fu">logical</span>(<span class="dv">1</span>), <span class="at">quietly =</span> <span class="cn">TRUE</span>))) <span class="fu">local</span>({</span>
+<span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a>  d <span class="ot">&lt;-</span> withr<span class="sc">::</span><span class="fu">with_seed</span>(<span class="dv">1</span>, {</span>
+<span id="cb12-9"><a href="#cb12-9" tabindex="-1"></a>    d <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(<span class="at">u =</span> <span class="fu">rnorm</span>(<span class="dv">900</span>), <span class="at">v =</span> <span class="fu">rnorm</span>(<span class="dv">900</span>))</span>
+<span id="cb12-10"><a href="#cb12-10" tabindex="-1"></a>    d<span class="sc">$</span>truth <span class="ot">&lt;-</span> <span class="fu">factor</span>(<span class="fu">ifelse</span>(<span class="fu">runif</span>(<span class="dv">900</span>) <span class="sc">&lt;</span> <span class="fu">plogis</span>(d<span class="sc">$</span>u <span class="sc">-</span> d<span class="sc">$</span>v <span class="sc">-</span> <span class="dv">1</span>), <span class="st">&quot;yes&quot;</span>, <span class="st">&quot;no&quot;</span>),</span>
+<span id="cb12-11"><a href="#cb12-11" tabindex="-1"></a>                      <span class="at">levels =</span> <span class="fu">c</span>(<span class="st">&quot;yes&quot;</span>, <span class="st">&quot;no&quot;</span>))</span>
+<span id="cb12-12"><a href="#cb12-12" tabindex="-1"></a>    d<span class="sc">$</span>amount <span class="ot">&lt;-</span> <span class="fu">exp</span>(d<span class="sc">$</span>u) <span class="sc">+</span> <span class="fu">rnorm</span>(<span class="dv">900</span>, <span class="at">sd =</span> <span class="fl">.3</span>)</span>
+<span id="cb12-13"><a href="#cb12-13" tabindex="-1"></a>    d</span>
+<span id="cb12-14"><a href="#cb12-14" tabindex="-1"></a>  })</span>
+<span id="cb12-15"><a href="#cb12-15" tabindex="-1"></a>  training <span class="ot">&lt;-</span> d[<span class="dv">1</span><span class="sc">:</span><span class="dv">400</span>, ]</span>
+<span id="cb12-16"><a href="#cb12-16" tabindex="-1"></a>  calibration <span class="ot">&lt;-</span> d[<span class="dv">401</span><span class="sc">:</span><span class="dv">600</span>, ]</span>
+<span id="cb12-17"><a href="#cb12-17" tabindex="-1"></a>  assessment <span class="ot">&lt;-</span> d[<span class="dv">601</span><span class="sc">:</span><span class="dv">900</span>, ]</span>
+<span id="cb12-18"><a href="#cb12-18" tabindex="-1"></a></span>
+<span id="cb12-19"><a href="#cb12-19" tabindex="-1"></a>  <span class="co"># Class probabilities. The event is the first factor level. The threshold acts</span></span>
+<span id="cb12-20"><a href="#cb12-20" tabindex="-1"></a>  <span class="co"># on the calibrated probability. bounds = TRUE adds the two Venn-Abers</span></span>
+<span id="cb12-21"><a href="#cb12-21" tabindex="-1"></a>  <span class="co"># probabilities, which are not a confidence interval.</span></span>
+<span id="cb12-22"><a href="#cb12-22" tabindex="-1"></a>  base <span class="ot">&lt;-</span> workflows<span class="sc">::</span><span class="fu">workflow</span>() <span class="sc">|&gt;</span></span>
+<span id="cb12-23"><a href="#cb12-23" tabindex="-1"></a>    workflows<span class="sc">::</span><span class="fu">add_formula</span>(truth <span class="sc">~</span> u <span class="sc">+</span> v) <span class="sc">|&gt;</span></span>
+<span id="cb12-24"><a href="#cb12-24" tabindex="-1"></a>    workflows<span class="sc">::</span><span class="fu">add_model</span>(parsnip<span class="sc">::</span><span class="fu">logistic_reg</span>(<span class="at">engine =</span> <span class="st">&quot;glm&quot;</span>))</span>
+<span id="cb12-25"><a href="#cb12-25" tabindex="-1"></a>  post <span class="ot">&lt;-</span> tailor<span class="sc">::</span><span class="fu">tailor</span>() <span class="sc">|&gt;</span></span>
+<span id="cb12-26"><a href="#cb12-26" tabindex="-1"></a>    vennabers<span class="sc">::</span><span class="fu">adjust_venn_abers_probability</span>(<span class="at">bounds =</span> <span class="cn">TRUE</span>) <span class="sc">|&gt;</span></span>
+<span id="cb12-27"><a href="#cb12-27" tabindex="-1"></a>    tailor<span class="sc">::</span><span class="fu">adjust_probability_threshold</span>(<span class="fl">.3</span>)</span>
+<span id="cb12-28"><a href="#cb12-28" tabindex="-1"></a>  fitted <span class="ot">&lt;-</span> generics<span class="sc">::</span><span class="fu">fit</span>(workflows<span class="sc">::</span><span class="fu">add_tailor</span>(base, post), training,</span>
+<span id="cb12-29"><a href="#cb12-29" tabindex="-1"></a>                          <span class="at">data_calibration =</span> calibration)</span>
+<span id="cb12-30"><a href="#cb12-30" tabindex="-1"></a>  found <span class="ot">&lt;-</span> generics<span class="sc">::</span><span class="fu">augment</span>(fitted, assessment)</span>
+<span id="cb12-31"><a href="#cb12-31" tabindex="-1"></a>  <span class="fu">stopifnot</span>(<span class="fu">identical</span>(found<span class="sc">$</span>.pred_class <span class="sc">==</span> <span class="st">&quot;yes&quot;</span>, found<span class="sc">$</span>.pred_yes <span class="sc">&gt;=</span> <span class="fl">.3</span>))</span>
+<span id="cb12-32"><a href="#cb12-32" tabindex="-1"></a></span>
+<span id="cb12-33"><a href="#cb12-33" tabindex="-1"></a>  <span class="co"># The manual functions give the same values on the predictions of the model.</span></span>
+<span id="cb12-34"><a href="#cb12-34" tabindex="-1"></a>  uncalibrated <span class="ot">&lt;-</span> generics<span class="sc">::</span><span class="fu">fit</span>(base, training)</span>
+<span id="cb12-35"><a href="#cb12-35" tabindex="-1"></a>  score <span class="ot">&lt;-</span> <span class="cf">function</span>(rows) <span class="fu">predict</span>(uncalibrated, rows, <span class="at">type =</span> <span class="st">&quot;prob&quot;</span>)</span>
+<span id="cb12-36"><a href="#cb12-36" tabindex="-1"></a>  manual <span class="ot">&lt;-</span> <span class="fu">predict</span>(vennabers<span class="sc">::</span><span class="fu">venn_abers</span>(calibration<span class="sc">$</span>truth <span class="sc">==</span> <span class="st">&quot;yes&quot;</span>, <span class="fu">score</span>(calibration)<span class="sc">$</span>.pred_yes),</span>
+<span id="cb12-37"><a href="#cb12-37" tabindex="-1"></a>                    <span class="fu">score</span>(assessment)<span class="sc">$</span>.pred_yes)</span>
+<span id="cb12-38"><a href="#cb12-38" tabindex="-1"></a>  <span class="fu">stopifnot</span>(<span class="fu">identical</span>(found<span class="sc">$</span>.pred_yes, manual<span class="sc">$</span>probability),</span>
+<span id="cb12-39"><a href="#cb12-39" tabindex="-1"></a>            <span class="fu">identical</span>(found<span class="sc">$</span>.pred_va_lower, manual<span class="sc">$</span>lower),</span>
+<span id="cb12-40"><a href="#cb12-40" tabindex="-1"></a>            <span class="fu">identical</span>(found<span class="sc">$</span>.pred_va_upper, manual<span class="sc">$</span>upper))</span>
+<span id="cb12-41"><a href="#cb12-41" tabindex="-1"></a></span>
+<span id="cb12-42"><a href="#cb12-42" tabindex="-1"></a>  <span class="co"># So does probably, for predictions in a data frame. Every row counts once:</span></span>
+<span id="cb12-43"><a href="#cb12-43" tabindex="-1"></a>  <span class="co"># expand a table of counts to one row per observation before this step.</span></span>
+<span id="cb12-44"><a href="#cb12-44" tabindex="-1"></a>  estimated <span class="ot">&lt;-</span> vennabers<span class="sc">::</span><span class="fu">cal_estimate_venn_abers</span>(<span class="fu">cbind</span>(calibration[<span class="st">&quot;truth&quot;</span>], <span class="fu">score</span>(calibration)), truth)</span>
+<span id="cb12-45"><a href="#cb12-45" tabindex="-1"></a>  applied <span class="ot">&lt;-</span> probably<span class="sc">::</span><span class="fu">cal_apply</span>(<span class="fu">score</span>(assessment), estimated)</span>
+<span id="cb12-46"><a href="#cb12-46" tabindex="-1"></a>  <span class="fu">stopifnot</span>(<span class="fu">identical</span>(applied<span class="sc">$</span>.pred_yes, manual<span class="sc">$</span>probability))</span>
+<span id="cb12-47"><a href="#cb12-47" tabindex="-1"></a></span>
+<span id="cb12-48"><a href="#cb12-48" tabindex="-1"></a>  <span class="co"># Calibration can make a good model worse, as here, where the logistic model is</span></span>
+<span id="cb12-49"><a href="#cb12-49" tabindex="-1"></a>  <span class="co"># the true one. Compare both by proper scores on rows that trained neither. tune holds the calibration set back from each</span></span>
+<span id="cb12-50"><a href="#cb12-50" tabindex="-1"></a>  <span class="co"># analysis set. Without bounds: tune would summarize their columns as if they</span></span>
+<span id="cb12-51"><a href="#cb12-51" tabindex="-1"></a>  <span class="co"># were class probabilities.</span></span>
+<span id="cb12-52"><a href="#cb12-52" tabindex="-1"></a>  folds <span class="ot">&lt;-</span> withr<span class="sc">::</span><span class="fu">with_seed</span>(<span class="dv">2</span>, rsample<span class="sc">::</span><span class="fu">vfold_cv</span>(d, <span class="at">v =</span> <span class="dv">5</span>, <span class="at">strata =</span> truth))</span>
+<span id="cb12-53"><a href="#cb12-53" tabindex="-1"></a>  proper <span class="ot">&lt;-</span> yardstick<span class="sc">::</span><span class="fu">metric_set</span>(yardstick<span class="sc">::</span>mn_log_loss, yardstick<span class="sc">::</span>brier_class)</span>
+<span id="cb12-54"><a href="#cb12-54" tabindex="-1"></a>  step <span class="ot">&lt;-</span> vennabers<span class="sc">::</span><span class="fu">adjust_venn_abers_probability</span>(tailor<span class="sc">::</span><span class="fu">tailor</span>())</span>
+<span id="cb12-55"><a href="#cb12-55" tabindex="-1"></a>  compared <span class="ot">&lt;-</span> <span class="fu">lapply</span>(<span class="fu">list</span>(<span class="at">uncalibrated =</span> base, <span class="at">calibrated =</span> workflows<span class="sc">::</span><span class="fu">add_tailor</span>(base, step)),</span>
+<span id="cb12-56"><a href="#cb12-56" tabindex="-1"></a>    <span class="cf">function</span>(workflow) {</span>
+<span id="cb12-57"><a href="#cb12-57" tabindex="-1"></a>      result <span class="ot">&lt;-</span> withr<span class="sc">::</span><span class="fu">with_seed</span>(<span class="dv">3</span>, tune<span class="sc">::</span><span class="fu">fit_resamples</span>(workflow, folds, <span class="at">metrics =</span> proper))</span>
+<span id="cb12-58"><a href="#cb12-58" tabindex="-1"></a>      <span class="fu">stopifnot</span>(<span class="fu">nrow</span>(tune<span class="sc">::</span><span class="fu">collect_notes</span>(result)) <span class="sc">==</span> <span class="dv">0</span><span class="dt">L</span>)</span>
+<span id="cb12-59"><a href="#cb12-59" tabindex="-1"></a>      tune<span class="sc">::</span><span class="fu">collect_metrics</span>(result)[<span class="fu">c</span>(<span class="st">&quot;.metric&quot;</span>, <span class="st">&quot;mean&quot;</span>, <span class="st">&quot;std_err&quot;</span>)]</span>
+<span id="cb12-60"><a href="#cb12-60" tabindex="-1"></a>    })</span>
+<span id="cb12-61"><a href="#cb12-61" tabindex="-1"></a>  <span class="fu">print</span>(compared)</span>
+<span id="cb12-62"><a href="#cb12-62" tabindex="-1"></a></span>
+<span id="cb12-63"><a href="#cb12-63" tabindex="-1"></a>  <span class="co"># Numeric predictions always carry their bounds. A later range step limits the</span></span>
+<span id="cb12-64"><a href="#cb12-64" tabindex="-1"></a>  <span class="co"># prediction and leaves the bounds as they are.</span></span>
+<span id="cb12-65"><a href="#cb12-65" tabindex="-1"></a>  regression <span class="ot">&lt;-</span> workflows<span class="sc">::</span><span class="fu">workflow</span>() <span class="sc">|&gt;</span></span>
+<span id="cb12-66"><a href="#cb12-66" tabindex="-1"></a>    workflows<span class="sc">::</span><span class="fu">add_formula</span>(amount <span class="sc">~</span> u) <span class="sc">|&gt;</span></span>
+<span id="cb12-67"><a href="#cb12-67" tabindex="-1"></a>    workflows<span class="sc">::</span><span class="fu">add_model</span>(parsnip<span class="sc">::</span><span class="fu">linear_reg</span>(<span class="at">engine =</span> <span class="st">&quot;lm&quot;</span>))</span>
+<span id="cb12-68"><a href="#cb12-68" tabindex="-1"></a>  range <span class="ot">&lt;-</span> tailor<span class="sc">::</span><span class="fu">tailor</span>() <span class="sc">|&gt;</span></span>
+<span id="cb12-69"><a href="#cb12-69" tabindex="-1"></a>    vennabers<span class="sc">::</span><span class="fu">adjust_venn_abers_numeric</span>(<span class="at">epsilon =</span> <span class="fl">.1</span>) <span class="sc">|&gt;</span></span>
+<span id="cb12-70"><a href="#cb12-70" tabindex="-1"></a>    tailor<span class="sc">::</span><span class="fu">adjust_numeric_range</span>(<span class="at">lower_limit =</span> <span class="dv">0</span>)</span>
+<span id="cb12-71"><a href="#cb12-71" tabindex="-1"></a>  fitted <span class="ot">&lt;-</span> generics<span class="sc">::</span><span class="fu">fit</span>(workflows<span class="sc">::</span><span class="fu">add_tailor</span>(regression, range), training,</span>
+<span id="cb12-72"><a href="#cb12-72" tabindex="-1"></a>                          <span class="at">data_calibration =</span> calibration)</span>
+<span id="cb12-73"><a href="#cb12-73" tabindex="-1"></a>  found <span class="ot">&lt;-</span> generics<span class="sc">::</span><span class="fu">augment</span>(fitted, assessment[<span class="st">&quot;u&quot;</span>])</span>
+<span id="cb12-74"><a href="#cb12-74" tabindex="-1"></a>  center <span class="ot">&lt;-</span> generics<span class="sc">::</span><span class="fu">fit</span>(regression, training)</span>
+<span id="cb12-75"><a href="#cb12-75" tabindex="-1"></a>  manual <span class="ot">&lt;-</span> <span class="fu">predict</span>(vennabers<span class="sc">::</span><span class="fu">venn_abers_regression</span>(calibration<span class="sc">$</span>amount, <span class="fu">predict</span>(center, calibration)<span class="sc">$</span>.pred,</span>
+<span id="cb12-76"><a href="#cb12-76" tabindex="-1"></a>                                                     <span class="at">epsilon =</span> <span class="fl">.1</span>), <span class="fu">predict</span>(center, assessment)<span class="sc">$</span>.pred)</span>
+<span id="cb12-77"><a href="#cb12-77" tabindex="-1"></a>  <span class="fu">stopifnot</span>(<span class="fu">identical</span>(found<span class="sc">$</span>.pred, <span class="fu">pmax</span>(manual<span class="sc">$</span>prediction, <span class="dv">0</span>)),</span>
+<span id="cb12-78"><a href="#cb12-78" tabindex="-1"></a>            <span class="fu">identical</span>(found<span class="sc">$</span>.pred_va_lower, manual<span class="sc">$</span>lower),</span>
+<span id="cb12-79"><a href="#cb12-79" tabindex="-1"></a>            <span class="fu">identical</span>(found<span class="sc">$</span>.pred_va_upper, manual<span class="sc">$</span>upper))</span>
+<span id="cb12-80"><a href="#cb12-80" tabindex="-1"></a>  <span class="co"># The straight line is a poor model of these data, and calibration helps.</span></span>
+<span id="cb12-81"><a href="#cb12-81" tabindex="-1"></a>  mse <span class="ot">&lt;-</span> <span class="cf">function</span>(p) <span class="fu">mean</span>((assessment<span class="sc">$</span>amount <span class="sc">-</span> p)<span class="sc">^</span><span class="dv">2</span>)</span>
+<span id="cb12-82"><a href="#cb12-82" tabindex="-1"></a>  <span class="fu">print</span>(<span class="fu">c</span>(<span class="at">uncalibrated =</span> <span class="fu">mse</span>(<span class="fu">predict</span>(center, assessment)<span class="sc">$</span>.pred), <span class="at">calibrated =</span> <span class="fu">mse</span>(found<span class="sc">$</span>.pred)))</span>
+<span id="cb12-83"><a href="#cb12-83" tabindex="-1"></a>})</span></code></pre></div>
 </div>
 
 

@@ -28,16 +28,9 @@ calibrated_workflow(workflow, outcome, ..., predictors = NULL,
 \item{workflow}{An unfitted workflows object with a classification or regression model and
 recipe, formula, or variable selection. Prepped or partly trained recipes,
 unresolved tune placeholders without \code{tuning}, and postprocessors without an
-explicit matching \code{postprocessing} request are rejected. Case weights from
-\code{workflows::add_case_weights()} are an error: the base workflow must not
-carry case weights. A base recipe with a column in the role
-\code{"case_weights"} is an error too. recipes assigns that role by itself when
-the data given to \code{recipes::recipe()} have a
-\code{hardhat::importance_weights()} or \code{hardhat::frequency_weights()}
-column that the recipe uses; build the recipe from data without this column,
-and leave it out of the fit data or of \code{predictors}, since \code{predict()}
-needs every selected column. To calibrate a model trained with case weights, fit it yourself and adopt it with
-\code{\link{calibrate_workflow}}.}
+explicit matching \code{postprocessing} request are rejected. The base workflow
+must not carry case weights from \code{workflows::add_case_weights()}; add them
+to the calibrated workflow instead, see \sQuote{Case weights}.}
 \item{outcome}{One original outcome column name, or \code{schema$encoded_outcome}
 when a schema is supplied. Fit requires a nonmissing factor
 with exactly two levels for binary or at least two for OvO/OvR. All stored levels
@@ -164,10 +157,9 @@ complete configuration.}
 \item{object}{A fitted calibrated workflow. The predict method is normally
 dispatched by \code{predict()} on that workflow.}
 \item{new_data}{A data frame with required raw predictors. Normal workflow blueprint
-and \code{hardhat::forge()} checks apply equally to prediction and details. Novel
-factor levels reach the inner workflow, whose recipe/engine handles them, returns
-\code{NA} (as \code{glm} does) or errors. Rows without a base prediction come
-back as \code{NA}; see \sQuote{Missing and unusable inputs}.}
+and \code{hardhat::forge()} checks apply equally to prediction and details. Rows
+without a base prediction come back as \code{NA}. For these and for factor levels
+that the fit data did not have, see \sQuote{Missing and unusable inputs}.}
 \item{type}{Classification: \code{"prob"} or \code{"class"}, default class. Regression:
 \code{"numeric"}, also the default, returns double \code{.pred} in outcome units.
 Neither \code{"conf_int"} nor \code{"pred_int"} is registered.}
@@ -190,6 +182,90 @@ The fitted engine, \code{workflows::extract_fit_engine(fitted)}, is a
 map (\code{\link{plot.vennabers_fit}}). \code{plot(fitted)} on the workflow
 itself is a base R error, because the fitted workflow has no \code{plot()}
 method.
+}
+\section{Case weights}{
+Declare case weights on the calibrated workflow, not on the base workflow:
+\code{calibrated_workflow(...) |> workflows::add_case_weights(w)}, where \code{w}
+is a \code{hardhat::importance_weights()} column of the fit data. They reach
+only the fits of the preprocessing and the base model: every fold, every class
+pair and the full model learn with the weights of their own training rows. The
+Venn-Abers calibrator counts every calibration row once, the split is the same
+as without weights, and \code{print()} of the fit says so. It also counts the
+calibration rows with weight zero; pairwise training counts a row once in each
+class pair that calibrates with it. Prediction needs no weight column.
+
+With \code{postprocessing}, every base model learns with the weights of its rows
+B. The postprocessor counts every row of P once, like the calibrator, also a row
+with weight zero.
+
+The weight column is no part of a \code{schema}: build the schema and encode the
+data without it, then add the column to the encoded data. New data may have the
+column or not; every other extra column stays an error. Declare the column with
+\code{add_case_weights()} on a new \code{calibrated_workflow()}. After
+\code{workflows::update_case_weights()}, resampling functions such as
+\code{tune::fit_resamples()} stop, because workflows then builds the object anew.
+
+With \code{tuning}, every candidate of a Grid or Bayes search learns with the
+weights of its own training rows, also in every class pair, in the calibration
+search and under \code{postprocessing}. The selection metrics count every
+assessment row once, as tune does for importance weights. The functions for
+\code{resamples}, \code{joint_resamples}, \code{selection_split} and
+\code{splits} receive the data without the weight column. A Bayes search with
+case weights cannot tune a parameter with the ID \code{weights}.
+
+Weights may be zero, but not negative, missing or infinite. Every class needs a
+row with positive weight in every base training set, also in every fold, class
+pair, postprocessing B and tuning resample; regression needs one such row in each.
+\code{hardhat::frequency_weights()} are an error, because calibration counts
+rows: expand the data to one row per observation. An engine that parsnip lists
+without case weights is an error too, and so is a \code{\link{model_adapter}}
+whose \code{fit} has no argument \code{weights}. All these errors come before the first fit,
+except for the B of a full model, which is drawn only after the other base fits,
+and for the training sets inside a search, which are checked when it starts.
+
+The weight column is never a predictor, also not with a formula such as
+\code{y ~ .}. A base recipe built from data with a weight column carries it in
+the role \code{"case_weights"}, which recipes assigns by itself. Such a recipe
+needs the same column in \code{add_case_weights()} of the calibrated workflow;
+otherwise \code{fit()} stops. Recipe steps must neither select nor remove the
+weight column, also when the package adds it: \code{step_select()} and selections
+such as \code{where(is.numeric)} stop the fit, \code{all_numeric_predictors()}
+works.
+
+In a weighted fit, \code{glm} warns \dQuote{non-integer #successes in a binomial
+glm!} unless all weights are whole numbers, because it reads a weight as a number of
+trials. The coefficients are the weighted estimates all the same, so the warning
+can be ignored. vennabers passes it on like every warning of an engine; tune shows
+it as a note.
+
+To calibrate a model that is already trained with case weights, use
+\code{\link{calibrate_workflow}}.
+}
+\section{Choosing and interpreting case weights}{
+\describe{
+\item{Population}{The calibrated probabilities refer to cases that are sampled like
+the calibration rows. Weights do not change this. With survey weights, or weights
+that undo a case-control design, the probabilities describe the sample and not the
+population.}
+\item{Rare classes}{Weights that balance the classes raise the scores of the rare
+class, and the calibration takes this back, because it learns the class frequencies
+of the calibration rows. Decisions at a probability of 0.5 are then almost the same
+as without weights. To find more cases of a rare class, lower the threshold
+instead: compare the calibrated probability with a smaller value, or add a tailor
+with \code{tailor::adjust_probability_threshold()} to the calibrated workflow.}
+\item{Origin of the weights}{Do not derive weights from the outcomes of the
+calibration rows. Class frequencies of all fit data do that, because the split is
+drawn only in \code{fit()}. Take the weights from costs, from the design or from
+other data.}
+\item{Oversampling}{Oversample with a recipe step of the base workflow, such as
+\code{themis::step_upsample()}. It changes only the rows that train the model.
+Never copy rows before \code{fit()}: copies of one row can then train the model and
+calibrate it, and the calibration rows no longer have the class frequencies of new
+cases.}
+\item{Recipe steps}{recipes decides which steps use importance weights: supervised
+steps may, unsupervised steps such as \code{recipes::step_normalize()} do not. The
+means and standard deviations of that step are therefore unweighted.}
+}
 }
 \section{Learning path}{
 Start with the binary example below, then follow
@@ -227,6 +303,12 @@ succeeds therefore does not depend on the part in which a row with missing
 predictors lands. The remaining rows must still meet the calibration rules, and
 regression resolves \code{m} and \code{epsilon} on them. \code{folds} in the
 fitted engine keeps the planned rows, \code{calibration} the rows used.}
+\item{Unseen factor levels}{A factor level that the fit data did not have becomes
+\code{NA}, with the warning \dQuote{Novel level found in column}. What follows
+depends on the engine. \code{glm} and \code{nnet} return \code{NA}. Engines that
+accept missing predictors, such as \code{rpart} and \code{ranger}, return a
+probability, which is calibrated like any other. In a character column such a
+value can pass without the warning, so store categories as factors.}
 \item{Other invalid values}{Infinite predictions, probabilities outside [0, 1]
 and class rows whose sum is more than 1e-6 away from one are errors that name
 the affected rows. The tolerance admits engines that compute in single
@@ -236,7 +318,10 @@ precision, such as xgboost.}
 in the base workflow's recipe. The same rules hold for
 \code{\link{calibrate_workflow}}.
 
-One engine is an exception: \code{parsnip::multinom_reg(engine = "nnet")} stops
+Two engines are exceptions. \code{parsnip::nearest_neighbor(engine = "kknn")}
+leaves out rows with missing predictors, so that the fit or the prediction stops
+with an error on the number of rows.
+\code{parsnip::multinom_reg(engine = "nnet")} stops
 with \dQuote{subscript out of bounds} when every row passed to it has a missing
 predictor, for example when a single such row is predicted. The error comes from
 \code{nnet::multinom()} predictions (seen up to \pkg{nnet} 7.3-21) and also
@@ -255,10 +340,21 @@ The statistical setting assumes IID observations and a predictive procedure fixe
 independently of its calibration data. Classification bounds are Venn-Abers
 probability bounds, not confidence intervals. Regression bounds concern regularized
 conditional expectations, not individual outcome coverage; Cross aggregate bounds
-are descriptive. Improved scores on every data set are not
-promised. The engine cannot validate an outer partition it never receives.
+are descriptive. The engine cannot validate an outer partition it never receives.
 Validate outer analysis/assessment disjointness before calling fit_resamples;
 assessment sets from different outer resamples may overlap.
+
+Calibration can make a good model worse: the calibrator learns from few rows, and
+the model loses them. Compare the calibrated with the uncalibrated model by a proper
+score, such as \code{\link{log_loss}} or \code{\link{brier_score}}, on rows that
+trained neither. For multiclass models of tabular data, independent evidence that
+Venn-Abers helps is weak; see \sQuote{Multiclass} in
+\code{\link{adjust_venn_abers_probability}}.
+
+Calibrate only once. A tailor with \code{\link{adjust_venn_abers_probability}},
+\code{\link{adjust_venn_abers_numeric}} or one of tailor's own calibrations, added to
+a calibrated workflow, calibrates a second time, without a message. So does
+\code{\link{calibrate_workflow}} on the fit of a calibrated workflow.
 }
 \examples{
 packages <- c("parsnip", "workflows", "recipes", "rsample", "hardhat",

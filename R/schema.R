@@ -123,15 +123,17 @@ venn_abers_encode <- function(data, schema) {
   .bind_schema(data, schema)
 }
 
-.schema_encoded_data <- function(data, schema, truth = FALSE) {
+# `weights` names the case-weight column, which only the workflow knows: it is no
+# part of the schema, and data may have it or not.
+.schema_encoded_data <- function(data, schema, truth = FALSE, weights = NULL) {
   .validate_schema(schema)
   .schema_data_names(data)
   .schema_binding(data, schema)
   required <- unname(schema$columns)
   if (!truth) required <- setdiff(required, schema$encoded_outcome)
-  if (!all(required %in% names(data)) || any(!names(data) %in% schema$columns)) {
+  if (!all(required %in% names(data)) || any(!names(data) %in% c(schema$columns, weights))) {
     stop(if (truth) {
-      "Data must contain the schema's encoded columns, including the encoded outcome, and no others; encode it with venn_abers_encode(data, schema)."
+      "Data must contain the schema's encoded columns, including the encoded outcome, and no others; encode it with venn_abers_encode(data, schema). Case weights are no part of the schema: add their column after encoding."
     } else {
       "New data must contain the schema's encoded predictor columns and no others; encode it with venn_abers_encode(new_data, schema)."
     }, call. = FALSE)

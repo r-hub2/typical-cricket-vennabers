@@ -210,22 +210,19 @@ testthat::test_that("P, C and prediction batches respect complete workflow learn
   audit <- new.env(); audit$workflow <- audit$tailor <- 0L
   original_predict <- getS3method("predict", "workflow")
   original_tailor <- getS3method("predict", "tailor")
-  original_fit <- getS3method("fit", "workflow", envir = asNamespace("generics"))
   trace("predict.workflow", where = asNamespace("workflows"), tracer = bquote({
     if (!inherits(workflows::extract_spec_parsnip(object), "vennabers")) assign("workflow", get("workflow", .(audit)) + 1L, .(audit))
   }), print = FALSE)
   trace("predict.tailor", where = asNamespace("tailor"), tracer = bquote(assign("tailor", get("tailor", .(audit)) + 1L, .(audit))), print = FALSE)
-  trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected learning")), print = FALSE)
+  unblock <- block_calls(c(workflows = "fit.workflow"))
   registerS3method("predict", "workflow", get("predict.workflow", asNamespace("workflows")), envir = asNamespace("stats"))
   registerS3method("predict", "tailor", get("predict.tailor", asNamespace("tailor")), envir = asNamespace("stats"))
-  registerS3method("fit", "workflow", get("fit.workflow", asNamespace("workflows")), envir = asNamespace("generics"))
   on.exit({
+    unblock()
     untrace("predict.workflow", where = asNamespace("workflows"))
     untrace("predict.tailor", where = asNamespace("tailor"))
-    untrace("fit.workflow", where = asNamespace("workflows"))
     registerS3method("predict", "workflow", original_predict, envir = asNamespace("stats"))
     registerS3method("predict", "tailor", original_tailor, envir = asNamespace("stats"))
-    registerS3method("fit", "workflow", original_fit, envir = asNamespace("generics"))
   }, add = TRUE)
   for (fitted in list(fit, cross)) for (n in c(0L, 1L, 160L)) {
     audit$workflow <- audit$tailor <- 0L

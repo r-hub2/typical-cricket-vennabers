@@ -1,6 +1,5 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
 
 testthat::test_that("multinomial workflows match the manual multiclass calibrator", {
   skip_if_no_integration("nnet")
@@ -19,15 +18,10 @@ testthat::test_that("multinomial workflows match the manual multiclass calibrato
         all(venn_abers_details(fit, data)$details$prediction_model == mode))
       next
     }
-    probabilities <- function(new_data) {
-      p <- as.matrix(predict(state$models$Inductive1, new_data, type = "prob"))
-      colnames(p) <- sub("^\\.pred_", "", colnames(p))
-      p
-    }
     held <- rsample::assessment(split)
-    manual <- venn_abers(held$truth, probabilities(held), method = method)
+    manual <- venn_abers(held$truth, probability_matrix(state$models$Inductive1, held), method = method)
     stopifnot(max(abs(as.matrix(predict(fit, data, type = "prob")) -
-                       predict(manual, probabilities(data)))) <= 1e-10)
+                       predict(manual, probability_matrix(state$models$Inductive1, data)))) <= 1e-10)
   }
 
   testthat::expect_true(TRUE)
@@ -35,15 +29,6 @@ testthat::test_that("multinomial workflows match the manual multiclass calibrato
 
 testthat::test_that("multiclass-workflow", {
   skip_if_no_integration()
-  error <- function(expr, text) {
-    result <- tryCatch(force(expr), error = identity)
-    stopifnot(inherits(result, "error"), grepl(text, conditionMessage(result), fixed = TRUE))
-    conditionMessage(result)
-  }
-  close <- function(actual, expected) {
-    stopifnot(identical(dim(actual), dim(expected)), all(is.finite(actual)),
-              all(abs(actual - expected) <= 1e-10))
-  }
   # Public reference engine: known outputs, original names, and observable inputs.
   audit <- new.env()
   audit$fits <- audit$predictions <- 0L
@@ -70,11 +55,6 @@ testthat::test_that("multiclass-workflow", {
   register_reference_engine("va_multi", "classification", multi_fit, multi_prob, "prob")
   spec <- parsnip::new_model_spec("va_multi", args = list(), eng_args = NULL,
                                   mode = "classification", method = NULL, engine = "reference")
-  probabilities <- function(model, data) {
-    p <- as.matrix(predict(model, data, type = "prob"))
-    colnames(p) <- sub("^\\.pred_", "", colnames(p))
-    p
-  }
   for (k in 2:4) {
     classes <- c("z", "a b", "a.b", "A")[seq_len(k)]
     p <- matrix(abs(sin(seq_len(120 * k))), 120, k)
@@ -103,9 +83,9 @@ testthat::test_that("multiclass-workflow", {
                 length(state$models) == 1L,
                 identical(workflows::extract_fit_engine(state$models$Inductive1)$x$id, data$id[split$analysis]))
       held <- data[split$assessment, ]
-      manual <- venn_abers(held$truth, probabilities(state$models$Inductive1, held),
+      manual <- venn_abers(held$truth, probability_matrix(state$models$Inductive1, held),
                            precision = precision, method = method)
-      input <- probabilities(state$models$Inductive1, new)
+      input <- probability_matrix(state$models$Inductive1, new)
       for (loss in c("log", "brier")) {
         expected <- predict(manual, input, type = "details", loss = loss)
         details <- venn_abers_details(fit, new, loss = loss)
@@ -113,11 +93,11 @@ testthat::test_that("multiclass-workflow", {
                   identical(names(details$prediction), paste0(".pred_", classes)),
                   identical(predict(fit, new, type = "class", loss = loss)$.pred_class,
                             predict(manual, input, type = "class", loss = loss)))
-        close(as.matrix(details$prediction), expected$prediction)
+        expect_close(as.matrix(details$prediction), expected$prediction)
         d <- details$details
         part <- if (method == "ovo") expected$pairs else expected$classes
-        close(as.matrix(d[c("lower", "upper", "probability")]),
-              as.matrix(part[c("lower", "upper", "probability")]))
+        expect_close(as.matrix(d[c("lower", "upper", "probability")]),
+                     as.matrix(part[c("lower", "upper", "probability")]))
         stopifnot(all(d$fold == "Inductive1"), all(d$method == method),
                   identical(d$event_class, part$event))
         reconstructed <- matrix(if (method == "ovo") 2 - k else 0, nrow(new), k,
@@ -135,7 +115,7 @@ testthat::test_that("multiclass-workflow", {
           }
         }
         if (method == "ovo") reconstructed <- 1 / reconstructed
-        close(reconstructed / rowSums(reconstructed), expected$prediction)
+        expect_close(reconstructed / rowSums(reconstructed), expected$prediction)
         for (n in 0:1) {
           small <- new[seq_len(n), , drop = FALSE]
           calls <- audit$predictions
@@ -170,38 +150,39 @@ testthat::test_that("multiclass-workflow", {
     for (name in c("class", ".pred_yes")) {
       bad <- data
       levels(bad$truth)[1L] <- name
-      error(generics::fit(calibrated_workflow(base, "truth", classification = method), bad), paste0("Class '", name,
+      expect_error_text(generics::fit(calibrated_workflow(base, "truth", classification = method), bad), paste0("Class '", name,
         "' is reserved for native predictions"))
       rec <- workflows::workflow() |> workflows::add_recipe(recipes::recipe(truth ~ ., bad)) |>
         workflows::add_model(spec)
-      error(calibrated_workflow(rec, "truth", classification = method), paste0("Class '", name,
+      expect_error_text(calibrated_workflow(rec, "truth", classification = method), paste0("Class '", name,
         "' is reserved for native predictions"))
     }
-    error(calibrated_workflow(base, "truth", classification = method, event_level = "first"),
+    expect_error_text(calibrated_workflow(base, "truth", classification = method, event_level = "first"),
       "`event_level` requires classification = 'binary'.")
     held <- which(data$truth == classes[1L])
     plan <- rsample::make_splits(list(analysis = setdiff(1:120, held), assessment = held), data)
-    message <- error(generics::fit(calibrated_workflow(base, "truth", classification = method, splits = plan), data),
-      "Every class in `truth` must be observed in the calibration set")
+    workflow_error <- expect_error_text(generics::fit(calibrated_workflow(base, "truth", classification = method,
+      splits = plan), data), "Every class in `truth` must be observed in the calibration set")
     p <- as.matrix(data[held, paste0("p", seq_along(classes))])
     colnames(p) <- classes
-    stopifnot(identical(message, error(venn_abers(data$truth[held], p, method = method),
-      "Every class in `truth` must be observed in the calibration set")))
+    direct_error <- expect_error_text(venn_abers(data$truth[held], p, method = method),
+      "Every class in `truth` must be observed in the calibration set")
+    testthat::expect_identical(conditionMessage(workflow_error), conditionMessage(direct_error))
     absent <- data[data$truth != classes[1L], ]
-    error(generics::fit(calibrated_workflow(base, "truth", classification = method), absent),
+    expect_error_text(generics::fit(calibrated_workflow(base, "truth", classification = method), absent),
       "Outcome 'truth' must contain all classes in the development data.")
     foreign <- data
     foreign$x <- -foreign$x
-    error(generics::fit(calibrated_workflow(base, "truth", classification = method, splits = plan), foreign),
+    expect_error_text(generics::fit(calibrated_workflow(base, "truth", classification = method, splits = plan), foreign),
       "Split data binding does not match the local selected raw data")
     stopifnot(audit$fits == before)
     one_class <- which(data$truth == classes[1L])[1:4]
     plan <- rsample::make_splits(list(analysis = one_class, assessment = setdiff(1:120, one_class)), data)
-    error(generics::fit(calibrated_workflow(base, "truth", classification = method, splits = plan), data),
-          "Inductive1 base workflow training")
+    expect_error_text(generics::fit(calibrated_workflow(base, "truth", classification = method, splits = plan), data),
+                      "Inductive1 base workflow training")
     for (output in c("missing", "duplicate", "unknown", "nonfinite", "nonnumeric", "range", "sum")) {
       bad <- workflows::update_model(base, parsnip::set_engine(spec, "reference", output = output))
-      error(generics::fit(calibrated_workflow(bad, "truth", classification = method, seed = 32), data),
+      expect_error_text(generics::fit(calibrated_workflow(bad, "truth", classification = method, seed = 32), data),
         "Inductive1 base workflow must return finite probabilities for original classes 'z'")
     }
     # Within-tolerance row sums are normalized before calibration and prediction.
@@ -211,8 +192,8 @@ testthat::test_that("multiclass-workflow", {
     noisy <- generics::fit(calibrated_workflow(noisy_base, "truth", classification = method, seed = 32), near)
     s <- workflows::extract_fit_engine(noisy)
     held <- near[s$folds$Inductive1$assessment, ]
-    core <- venn_abers(held$truth, probabilities(s$models$Inductive1, held), method = method)
-    close(as.matrix(predict(noisy, near, type = "prob")), predict(core, probabilities(s$models$Inductive1, near)))
+    core <- venn_abers(held$truth, probability_matrix(s$models$Inductive1, held), method = method)
+    expect_close(as.matrix(predict(noisy, near, type = "prob")), predict(core, probability_matrix(s$models$Inductive1, near)))
     # Exactly balanced two-class ties favor the first level for either loss.
     tied <- data.frame(p1 = rep(.5, 40), p2 = rep(.5, 40),
                         truth = factor(rep(c("a b", "a.b"), 20), levels = c("a b", "a.b")))
@@ -264,12 +245,12 @@ testthat::test_that("multiclass-workflow", {
                   !any(local_data$id[f$assessment] %in% assessment$id), s$loss == loss,
                   abs(learned$steps[[1L]]$means[["x"]] - mean(local_data$x[f$analysis])) <= 1e-10)
         held <- local_data[f$assessment, ]
-        core <- venn_abers(held$truth, probabilities(s$models$Inductive1, held), method = method)
-        expected <- predict(core, probabilities(s$models$Inductive1, assessment), loss = loss)
+        core <- venn_abers(held$truth, probability_matrix(s$models$Inductive1, held), method = method)
+        expected <- predict(core, probability_matrix(s$models$Inductive1, assessment), loss = loss)
         ids <- setdiff(names(outer), "splits")
         rows <- Reduce(`&`, lapply(ids, function(id) checked$predictions[[id]] == outer[[id]][i]))
         actual <- checked$predictions[rows, ]
-        close(as.matrix(actual[paste0(".pred_", classes)]), expected)
+        expect_close(as.matrix(actual[paste0(".pred_", classes)]), expected)
         stopifnot(abs(yardstick::brier_class_vec(assessment$truth,
                     if (k == 2) expected[, 1L] else expected) - brier_score(assessment$truth, expected) / 2) <= 1e-10)
         prepared[[i]] <- rsample::make_splits(f[c("analysis", "assessment")], local_data)
@@ -316,7 +297,7 @@ testthat::test_that("multiclass-workflow", {
     failed_base <- workflows::update_model(base, parsnip::set_engine(spec, "reference", fail = TRUE))
     failed <- suppressWarnings(run(calibrated_workflow(failed_base, "truth", classification = method, seed = 32), make_outer(data)))
     stopifnot(nrow(tune::collect_notes(failed)) == 1L)
-    error(check(failed, make_outer(data), classification = method), "nrow(notes) == 0L")
+    expect_error_text(check(failed, make_outer(data), classification = method), "nrow(notes) == 0L")
   }
   # Metric conventions affect scoring only, including the two-column matrix.
   for (k in 2:4) {

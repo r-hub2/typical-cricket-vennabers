@@ -35,11 +35,6 @@ single_base <- function(data, edit = single_edit, ...) {
   workflows::workflow() |> workflows::add_recipe(recipe) |> workflows::add_model(single_softmax(edit))
 }
 
-single_matrix <- function(workflow, data) {
-  p <- as.matrix(predict(workflow, data, type = "prob"))
-  colnames(p) <- sub("^\\.pred_", "", colnames(p))
-  p
-}
 
 testthat::test_that("the manual calibrators and scores accept float32 class matrices", {
   d <- single_data()
@@ -101,7 +96,7 @@ testthat::test_that("trained and frozen workflows accept float32 probabilities",
   new <- d[1:20, c("x", "z")]
   base <- single_base(d)
   frozen <- generics::fit(base, d[1:120, ])
-  raw <- single_matrix(frozen, d[121:240, ])
+  raw <- probability_matrix(frozen, d[121:240, ])
   testthat::expect_gt(row_gap(raw), 1e-8)
   for (classification in c("ovo", "ovr")) {
     for (method in c("inductive", "cross")) for (mode in c("matched", "full")) {
@@ -109,13 +104,13 @@ testthat::test_that("trained and frozen workflows accept float32 probabilities",
                                                prediction_model = mode, seed = 1), d)
       # The source models hand over the unrounded float32 rows; the matrix core normalizes them.
       state <- workflows::extract_fit_engine(fit)
-      testthat::expect_gt(row_gap(single_matrix(state$models[[1L]], d)), 1e-8)
+      testthat::expect_gt(row_gap(probability_matrix(state$models[[1L]], d)), 1e-8)
       result <- predict(fit, new, type = "prob")
       testthat::expect_lt(row_gap(result), 1e-12)
     }
     adopted <- calibrate_workflow(frozen, d[121:240, ], "truth", classification = classification)
     core <- venn_abers(d$truth[121:240], raw, method = classification)
-    testthat::expect_equal(as.matrix(predict(adopted, new, type = "prob")), predict(core, single_matrix(frozen, new)),
+    testthat::expect_equal(as.matrix(predict(adopted, new, type = "prob")), predict(core, probability_matrix(frozen, new)),
                            tolerance = 1e-10, ignore_attr = TRUE, info = classification)
   }
 })

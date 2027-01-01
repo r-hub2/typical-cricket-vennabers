@@ -1,10 +1,6 @@
 testthat::test_that("regression plots of held-out pairs", {
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-error <- function(expr, pattern) {
-  result <- tryCatch({force(expr); NULL}, error = identity)
-  stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
-}
 path <- tempfile(fileext = ".pdf")
 grDevices::pdf(path)
 on.exit({ grDevices::dev.off(); unlink(path) })
@@ -39,25 +35,25 @@ regression_plot(truth, prediction, xlim = c(-5, 8), xaxs = "i", main = "Own titl
 assert_conditions(identical(graphics::par("usr")[1:2], c(-5, 8)))
 
 # Both diagrams share one grid, which a failing draw restores as well.
-error(regression_plot(truth, prediction, which = c("observed", "residual"), ylim = "bad"), "'ylim'")
+expect_error_text(regression_plot(truth, prediction, which = c("observed", "residual"), ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
 # `which` names distinct diagrams.
 for (bad in list(character(), NA_character_, c("observed", NA), "map", c("observed", "observed"),
                  1, list("observed"), factor("observed"))) {
-  error(regression_plot(truth, prediction, which = bad),
-        "`which` must be one or more distinct values of: observed, residual.")
+  expect_error_text(regression_plot(truth, prediction, which = bad),
+                    "`which` must be one or more distinct values of: observed, residual.")
 }
 
 # Inputs are finite numeric vectors of equal nonzero length, without `na.rm`.
-error(regression_plot(c(1, NA), c(1, 2)), "`truth` must be a numeric vector of finite values.")
-error(regression_plot(c(1, Inf), c(1, 2)), "`truth` must be a numeric vector of finite values.")
-error(regression_plot(c("1", "2"), c(1, 2)), "`truth` must be a numeric vector of finite values.")
-error(regression_plot(factor(1:2), c(1, 2)), "`truth` must be a numeric vector of finite values.")
-error(regression_plot(c(1, 2), c(1, NaN)), "`prediction` must be a numeric vector of finite values.")
-error(regression_plot(c(1, 2), matrix(1:2)), "`prediction` must be a numeric vector of finite values.")
-error(regression_plot(numeric(), numeric()), "`truth` and `prediction` must have the same nonzero length.")
-error(regression_plot(c(1, 2), 1), "`truth` and `prediction` must have the same nonzero length.")
+expect_error_text(regression_plot(c(1, NA), c(1, 2)), "`truth` must be a numeric vector of finite values.")
+expect_error_text(regression_plot(c(1, Inf), c(1, 2)), "`truth` must be a numeric vector of finite values.")
+expect_error_text(regression_plot(c("1", "2"), c(1, 2)), "`truth` must be a numeric vector of finite values.")
+expect_error_text(regression_plot(factor(1:2), c(1, 2)), "`truth` must be a numeric vector of finite values.")
+expect_error_text(regression_plot(c(1, 2), c(1, NaN)), "`prediction` must be a numeric vector of finite values.")
+expect_error_text(regression_plot(c(1, 2), matrix(1:2)), "`prediction` must be a numeric vector of finite values.")
+expect_error_text(regression_plot(numeric(), numeric()), "`truth` and `prediction` must have the same nonzero length.")
+expect_error_text(regression_plot(c(1, 2), 1), "`truth` and `prediction` must have the same nonzero length.")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
   testthat::expect_true(TRUE)

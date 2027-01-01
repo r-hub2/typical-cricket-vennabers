@@ -27,19 +27,32 @@ calibrate_workflow(fitted_workflow, data_calibration, outcome, ...,
 parsnip fits, extracted engines and unfitted workflows are rejected. A workflow
 fitted with case weights from \code{workflows::add_case_weights()} is accepted:
 the weights belong to its own earlier fit, the Venn-Abers calibrator learns
-unweighted, and calibration and prediction data need no weight column.
+unweighted, and calibration and prediction data need no weight column. See
+\code{data_calibration} for data that have one.
 A Tailor postprocessor may contain only \code{adjust_probability_calibration()}
 and \code{adjust_numeric_calibration()}: they shape the score that Venn-Abers
 calibrates. \code{adjust_probability_threshold()}, \code{adjust_equivocal_zone()},
 \code{adjust_numeric_range()}, custom prediction adjustments and any other
 adjustment act on the final output that Venn-Abers replaces, so their effect
 would be lost; such a workflow is an error naming the adjustment. Remove it and
-apply any threshold or range to the calibrated predictions.
-\code{\link{calibrated_workflow}} likewise rejects these postprocessors.}
+apply any threshold or range to the calibrated predictions. A workflow with
+\code{\link{adjust_venn_abers_probability}()} or
+\code{\link{adjust_venn_abers_numeric}()} is already Venn-Abers calibrated and is
+refused as well.
+\code{\link{calibrated_workflow}} likewise rejects these postprocessors.
+A fitted \code{\link{calibrated_workflow}} is accepted, but it is calibrated
+already: this function then calibrates a second time, without a message.}
 \item{data_calibration}{A nonempty data frame in the original learned input
 format, including the outcome. Do not pre-bake the data. Rows for which the
 stored workflow returns a missing prediction, usually because of missing
-predictor values, are dropped with a warning that gives their number.}
+predictor values, are dropped with a warning that gives their number.
+
+Every row counts once. A \code{hardhat::frequency_weights()} column is therefore
+an error: expand the data to one row per observation. A
+\code{hardhat::importance_weights()} column has no effect on the calibrator, and
+\code{print()} of the result names it as ignored, unless the workflow learned it
+as an ordinary predictor. Such a column is recognized by its class, not by its
+name; a plain number is no weight.}
 \item{outcome}{One column name matching the trained outcome. Calibration truth
 must be a nonmissing factor with exactly the trained class universe; missing
 values stop with an error naming their rows. Factor
@@ -73,7 +86,9 @@ With a schema, explicitly encode calibration and prediction data using
 \code{venn_abers_encode(data, schema)} and use \code{schema$encoded_outcome}.
 Omitted classification and binary event options inherit the schema; explicit
 options must agree. The workflow mode, input columns, class order and ordered
-factor status must match. A schema does not rename an existing workflow.}
+factor status must match. Case weights are no part of the schema: a weight column
+may be added to the encoded calibration or prediction data, or left out. A schema
+does not rename an existing workflow.}
 \item{object, x}{A fitted predictor returned by \code{calibrate_workflow()}.}
 \item{new_data}{A data frame in the learned input format. The outcome is not
 needed and, if present, is removed before the original workflow predicts. Rows
@@ -103,7 +118,8 @@ contain row, fold, prediction, lower and upper. IVAR bounds concern regularized
 conditional expectations, not confidence or prediction intervals.
 Zero and one row preserve types and columns; zero rows do not call the base engine.
 Print reports the adoption without base fits, the one retained workflow, the
-number of calibration rows and the Inductive fold-to-model mapping.
+number of calibration rows, an ignored weight column of the calibration data, and
+the Inductive fold-to-model mapping.
 \code{plot()} on the frozen fit draws the stored calibration map
 (\code{\link{plot.vennabers_fit}}).}
 \details{
@@ -123,7 +139,22 @@ refitted or bypassed through an extracted engine or a raw fallback.
 The user is responsible for keeping the new calibration data outside all earlier
 model, preprocessing, postprocessing and parameter-selection data. Assessment
 data must also be separate from calibration and selection. This history is not
-automatically verified. Frozen adoption is an R extension, neither Cross
+automatically verified.
+
+The calibrated probabilities refer to cases that are sampled like the rows of
+\code{data_calibration}, whatever weights or oversampling the workflow was trained
+with. Use rows as they were observed: do not oversample a class in them or reduce
+one. Balanced classes in the training of the workflow therefore lose most of their
+effect on decisions at 0.5; compare the calibrated probability with a smaller
+threshold instead.
+
+Calibration can make a good model worse, above all with few calibration rows.
+Compare the result with the original workflow by a proper score, such as
+\code{\link{log_loss}} or \code{\link{brier_score}}, on rows that trained neither.
+For multiclass models of tabular data, independent evidence that Venn-Abers helps
+is weak; see \sQuote{Multiclass} in \code{\link{adjust_venn_abers_probability}}.
+
+Frozen adoption is an R extension, neither Cross
 calibration nor full-model transfer. \code{\link{calibrated_workflow}} is the
 separate path that trains new base workflows on its own split.
 

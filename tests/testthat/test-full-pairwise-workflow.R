@@ -1,13 +1,5 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
-
-close <- function(a, b) stopifnot(identical(dim(a), dim(b)), all(is.finite(a)), all(abs(a - b) <= 1e-10))
-
-error <- function(expr, text) {
-  e <- tryCatch(suppressWarnings(force(expr)), error = identity)
-  stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
-}
 
 # A pairwise reference engine that counts its fits and predictions, with its plans.
 full_pair_transfer_case <- function() {
@@ -44,19 +36,6 @@ full_pair_transfer_case <- function() {
     splits <- lapply(held, function(h) rsample::make_splits(
       list(analysis = setdiff(seq_len(nrow(data)), h), assessment = h), data))
     if (method == "inductive") splits[[1L]] else rsample::manual_rset(splits, paste0("Fold", seq_along(splits)))
-  }
-  couple <- function(q, classes) {
-    pairs <- combn(classes, 2, simplify = FALSE)
-    p <- vapply(classes, function(cl) {
-      relevant <- which(vapply(pairs, function(pair) cl %in% pair, logical(1)))
-      odds <- lapply(relevant, function(j) {
-        probability <- if (cl == pairs[[j]][2L]) q[, j] else 1 - q[, j]
-        (1 - probability) / probability
-      })
-      1 / (1 + Reduce(`+`, odds))
-    }, numeric(nrow(q)))
-    p <- matrix(p, nrow(q), length(classes))
-    p / rowSums(p)
   }
   as.list(environment())
 }
@@ -128,7 +107,7 @@ testthat::test_that("full pairwise transfer couples independently computed pair 
           identical(levels(engine$y), b$class_levels), identical(data$row_id[b$rows], locals[[id]]$row_id))
         x <- locals[[id]]$x
         x[is.na(x)] <- median(x, na.rm = TRUE)
-        close(workflows::extract_recipe(b$models$Full1)$steps[[2L]]$means[["x"]], mean(x))
+        expect_close(workflows::extract_recipe(b$models$Full1)$steps[[2L]]$means[["x"]], mean(x))
         for (fold in names(a$folds)) {
           f <- a$folds[[fold]]
           source <- workflows::extract_fit_engine(a$models[[fold]])
@@ -136,10 +115,10 @@ testthat::test_that("full pairwise transfer couples independently computed pair 
             !any(source$x$row_id %in% locals[[id]]$row_id[f$assessment]),
             identical(b$calibration[[fold]]$row, f$assessment),
             identical(b$calibration[[fold]]$truth, locals[[id]]$truth[f$assessment] == b$event_class))
-          close(b$calibration[[fold]]$probability, plogis(locals[[id]]$p[f$assessment] + length(f$analysis) / 10 - 3))
+          expect_close(b$calibration[[fold]]$probability, plogis(locals[[id]]$p[f$assessment] + length(f$analysis) / 10 - 3))
           x <- locals[[id]]$x[f$analysis]
           x[is.na(x)] <- median(x, na.rm = TRUE)
-          close(workflows::extract_recipe(a$models[[fold]])$steps[[2L]]$means[["x"]], mean(x))
+          expect_close(workflows::extract_recipe(a$models[[fold]])$steps[[2L]]$means[["x"]], mean(x))
         }
         if (method == "inductive") stopifnot(abs(workflows::extract_recipe(b$models$Full1)$steps[[2L]]$means[["x"]] -
           workflows::extract_recipe(a$models$Inductive1)$steps[[2L]]$means[["x"]]) > 100)
@@ -160,7 +139,7 @@ testthat::test_that("full pairwise transfer couples independently computed pair 
             cal <- component$calibration[[h]]
             expected <- predict(venn_abers(cal$truth, cal$probability, precision = precision), p, loss = loss)
             part <- d$details[d$details$pair_id == names(locals)[j] & d$details$fold == names(component$folds)[h], ]
-            close(as.matrix(part[c("lower", "upper", "probability")]), as.matrix(expected))
+            expect_close(as.matrix(part[c("lower", "upper", "probability")]), as.matrix(expected))
             lower[, h] <- expected$lower
             upper[, h] <- expected$upper
             point[, h] <- expected$probability
@@ -171,7 +150,7 @@ testthat::test_that("full pairwise transfer couples independently computed pair 
             a / (a + b)
           }
         }
-        close(as.matrix(d$prediction), couple(q, classes))
+        expect_close(as.matrix(d$prediction), couple_reference(q, classes))
         for (size in c(0L, 1L, nrow(new))) {
           x <- new[seq_len(size), , drop = FALSE]
           calls <- audit$predict
@@ -277,8 +256,8 @@ testthat::test_that("invalid full pairwise requests, plans, engines and pair mod
       method = method, splits = plans), data))
     states <- lapply(fits, workflows::extract_fit_engine)
     state <- states$full
-    error(predict(fits$full, new, prediction_model = "matched"), "`...` must be empty; unsupported argument: prediction_model.")
-    error(venn_abers_details(fits$full, new, prediction_model = "matched"),
+    expect_error_text(predict(fits$full, new, prediction_model = "matched"), "`...` must be empty; unsupported argument: prediction_model.")
+    expect_error_text(venn_abers_details(fits$full, new, prediction_model = "matched"),
       "`...` must be empty; unsupported argument: prediction_model.")
     stopifnot(any(grepl("full-model transfer", capture.output(print(state)), fixed = TRUE)),
       any(grepl("Full1", capture.output(print(state)), fixed = TRUE)))
@@ -287,7 +266,7 @@ testthat::test_that("invalid full pairwise requests, plans, engines and pair mod
         if (method == "inductive") "Inductive1" else "Fold1", "base workflow")
       for (option in c("fail_size", "bad_size")) {
         bad_spec <- do.call(parsnip::set_engine, c(list(spec, "reference"), setNames(list(size), option)))
-        error(generics::fit(calibrated_workflow(make_base(data, bad_spec), "truth", classification = "ovo",
+        expect_error_text(generics::fit(calibrated_workflow(make_base(data, bad_spec), "truth", classification = "ovo",
           model_training = "pairwise", method = method, prediction_model = "full", splits = plans), data),
           paste(label, if (option == "fail_size") "training: planned training failure" else
             if (size == nrow(locals[[1L]])) "must return a finite prediction for row" else
@@ -297,10 +276,10 @@ testthat::test_that("invalid full pairwise requests, plans, engines and pair mod
     before <- length(audit$fits)
     bad <- plans
     bad[[length(bad)]] <- plans[[1L]]
-    if (k > 2L) error(generics::fit(calibrated_workflow(base, "truth", classification = "ovo",
+    if (k > 2L) expect_error_text(generics::fit(calibrated_workflow(base, "truth", classification = "ovo",
       model_training = "pairwise", method = method, prediction_model = "full", splits = bad), data),
         "Split data binding does not match the local selected raw data")
-    error(generics::fit(calibrated_workflow(base, "truth", classification = "ovo",
+    expect_error_text(generics::fit(calibrated_workflow(base, "truth", classification = "ovo",
       model_training = "pairwise", method = method, prediction_model = "full", splits = plans), data[n:1, ]),
         "Split data binding does not match the local selected raw data")
     stopifnot(length(audit$fits) == before)
@@ -310,7 +289,7 @@ testthat::test_that("invalid full pairwise requests, plans, engines and pair mod
       s <- bad$fit$fit$fit
       s$pair_models[[1L]]$models$Full1 <- states$matched$pair_models[[2L]]$models[[1L]]
       bad$fit$fit$fit <- s
-      error(predict(bad, new, type = "prob"), "pair_1 Full1 model/pair identity does not match the fitted mapping.")
+      expect_error_text(predict(bad, new, type = "prob"), "pair_1 Full1 model/pair identity does not match the fitted mapping.")
     }
   }
   testthat::expect_true(TRUE)
@@ -336,8 +315,8 @@ testthat::test_that("full pairwise transfer reproduces the Python parity fixture
       new <- data[1:7, ]
       new$p <- expected$x[expected$fold == 1L]
       d <- venn_abers_details(fit, new, loss = loss)
-      close(as.matrix(d$details[c("lower", "upper", "probability")]), as.matrix(expected[c("lower", "upper", "probability")]))
-      close(d$prediction$.pred_event, expected$combined[expected$fold == 1L])
+      expect_close(as.matrix(d$details[c("lower", "upper", "probability")]), as.matrix(expected[c("lower", "upper", "probability")]))
+      expect_close(d$prediction$.pred_event, expected$combined[expected$fold == 1L])
     }
   }
   testthat::expect_true(TRUE)
@@ -376,7 +355,7 @@ testthat::test_that("outer full pairwise fits learn from their analysis rows onl
       state <- workflows::extract_fit_engine(fits[[i]])
       rows <- checked$predictions$id == outer$id[i] & checked$predictions$id2 == outer$id2[i]
       direct <- predict(fits[[i]], held, type = "prob")
-      close(as.matrix(checked$predictions[rows, names(direct)]), as.matrix(direct))
+      expect_close(as.matrix(checked$predictions[rows, names(direct)]), as.matrix(direct))
       for (id in names(locals)) {
         s <- state$pair_models[[id]]
         engine <- workflows::extract_fit_engine(s$models$Full1)
@@ -456,7 +435,7 @@ testthat::test_that("incomplete outer full pairwise evaluations never pass the c
       if (change == "metric") bad$.metrics[[1L]] <- bad$.metrics[[1L]][-1L, ]
       if (change == "repeat") bad$id2[1L] <- "wrong"
       if (change == "truth") bad$.predictions[[1L]]$truth[1L] <- NA
-      error(check(bad, outer, classification = "ovo"), outer_audit_rejection[[change]])
+      expect_error_text(check(bad, outer, classification = "ovo"), outer_audit_rejection[[change]])
     }
     # Full-model failure invalidates an entire outer fit, without a source fallback.
     size <- nrow(pair_data(rsample::analysis(outer$splits[[1L]]))[[1L]])
@@ -465,7 +444,7 @@ testthat::test_that("incomplete outer full pairwise evaluations never pass the c
       model_training = "pairwise", prediction_model = "full", seed = 42)
     bad <- suppressWarnings(tune::fit_resamples(bad_model, outer, metrics = scoring, control = control))
     stopifnot(nrow(tune::collect_notes(bad)) > 0L)
-    error(check(bad, outer, classification = "ovo"), "nrow(notes) == 0L")
+    expect_error_text(check(bad, outer, classification = "ovo"), "nrow(notes) == 0L")
     bad <- suppressWarnings(tune::last_fit(bad_model, outer$splits[[1L]], metrics = scoring))
     stopifnot(nrow(tune::collect_notes(bad)) > 0L, is.null(bad[[".workflow"]]))
   }

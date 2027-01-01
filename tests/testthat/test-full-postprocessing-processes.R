@@ -33,18 +33,6 @@ testthat::test_that("all 80 fixed compositions preserve calibration and survive 
     as.matrix(predict(workflows::extract_tailor(m), engine)[columns])
   }
   # Independent odds coupling, after each class pair's binary VA result.
-  couple <- function(q, classes) {
-    pairs <- utils::combn(classes, 2, simplify = FALSE)
-    p <- vapply(classes, function(cl) {
-      js <- which(vapply(pairs, function(pair) cl %in% pair, logical(1)))
-      odds <- lapply(js, function(j) {
-        prob <- if (cl == pairs[[j]][2]) q[, j] else 1 - q[, j]
-        (1 - prob) / prob
-      })
-      1 / (1 + Reduce(`+`, odds))
-    }, numeric(nrow(q)))
-    p / rowSums(p)
-  }
   for (name in names(cases)[grepl("full$", names(cases))]) {
     r <- cases[[name]]; state <- workflows::extract_fit_engine(r$fit)
     matched <- workflows::extract_fit_engine(cases[[sub("full$", "matched", name)]]$fit)
@@ -126,7 +114,7 @@ testthat::test_that("all 80 fixed compositions preserve calibration and survive 
       }
     }
     if (pairwise) for (loss in names(probabilities)) close_within(unname(as.matrix(predict(r$fit, new, type = "prob", loss = loss))),
-      unname(couple(do.call(cbind, probabilities[[loss]]), state$class_levels)))
+      unname(couple_reference(do.call(cbind, probabilities[[loss]]), state$class_levels)))
   }
   snapshot <- function(fit, new, schema) lapply(c(0L, 1L, 7L), function(n) {
     batch <- new[seq_len(n), , drop = FALSE]
@@ -144,12 +132,9 @@ testthat::test_that("all 80 fixed compositions preserve calibration and survive 
   saveRDS(records, saved)
   run_vennabers_process(c(
     "loadNamespace('workflows')",
-    "guard <- function(...) stop('Unexpected learning or planning')",
-    "registerS3method('fit', 'workflow', guard, envir=asNamespace('generics'))",
-    "registerS3method('fit', 'tailor', guard, envir=asNamespace('generics'))",
-    "for (f in c('optim', 'glm.fit', 'isoreg')) trace(f, where=asNamespace('stats'), tracer=quote(guard()), print=FALSE)",
-    "trace('prep.recipe', where=asNamespace('recipes'), tracer=quote(guard()), print=FALSE)",
-    "for (f in c('initial_split', 'vfold_cv')) trace(f, where=asNamespace('rsample'), tracer=quote(guard()), print=FALSE)",
+    "block_calls(c(workflows = 'fit.workflow', recipes = 'prep.recipe', tailor = 'fit.tailor',",
+    "  stats = 'optim', stats = 'glm.fit', stats = 'isoreg', vennabers = 'venn_abers', vennabers = '.venn_abers_regression',",
+    "  rsample = 'initial_split', rsample = 'vfold_cv'))",
     paste0("snapshot <- ", paste(deparse(snapshot), collapse = "\n")),
     paste0("records <- readRDS(", deparse(saved), ")"),
     "for (r in records) stopifnot(identical(r$expected, snapshot(r$fit, r$new, r$schema)))"

@@ -1,11 +1,5 @@
 # The 16 fixed regression cells, using independently fitted public workflows
 # and the min-max characterization of increasing least-squares isotonic fits.
-regression_composition_data <- function() data.frame(x = sin(1:96), z = cos((1:96) / 4),
-  truth = 10 + 3 * sin(1:96) + cos(1:96) + sin((1:96) / 4))
-regression_composition_base <- function(d) workflows::workflow() |>
-  workflows::add_recipe(recipes::recipe(truth ~ ., d) |>
-    recipes::step_normalize(recipes::all_numeric_predictors())) |>
-  workflows::add_model(parsnip::linear_reg(engine = "lm"))
 regression_composition_cells <- expand.grid(mode = c("matched", "full"), method = c("inductive", "cross"),
   strategy = c("holdout", "ensemble"), post = c("tailor_linear", "isotonic_numeric"), stringsAsFactors = FALSE)
 regression_composition_spec <- function(base, cell, splits = NULL) {
@@ -48,14 +42,9 @@ testthat::test_that("16 numeric compositions preserve public postprocessors, VA 
   testthat::local_mocked_bindings(isoreg = function(...) {
     audit$posts <- audit$posts + 1L; isotonic(...)
   }, .package = "stats")
-  close <- function(actual, expected, s, info) {
-    testthat::expect_identical(dim(actual), dim(expected), info = info)
-    testthat::expect_true(all(is.finite(actual)) && all(is.finite(expected)), info = info)
-    testthat::expect_true(all(abs(actual - expected) <= 1e-10 * s + 1e-10 * abs(expected)), info = info)
-  }
   for (s in c(1e-9, 1, 1e9)) {
-    d <- regression_composition_data(); d$truth <- s * d$truth
-    base <- regression_composition_base(d); new <- d[1:7, c("x", "z")]
+    d <- sine_regression_data(); d$truth <- s * d$truth
+    base <- sine_regression_base(d); new <- d[1:7, c("x", "z")]
     public <- function(p, data, method) {
       if (method == "tailor_linear") {
         ref <- generics::fit(workflows::add_tailor(base, tailor::tailor() |>
@@ -95,19 +84,19 @@ testthat::test_that("16 numeric compositions preserve public postprocessors, VA 
         for (j in seq_len(J)) {
           base_reference <- generics::fit(base, d[ps[[j]]$B, ])
           for (batch in list(d[ps[[j]]$P, ], new))
-            close(predict(models[[j]]$workflow, batch)$.pred, predict(base_reference, batch)$.pred, s, info)
+            expect_close(predict(models[[j]]$workflow, batch)$.pred, predict(base_reference, batch)$.pred, s, info)
           testthat::expect_identical(ps[[j]]$method, cell$post)
           testthat::expect_identical(ps[[j]]$rank, if (cell$post == "tailor_linear") 2L else NULL)
           actual <- predict(models[[j]], new, type = "numeric")$.pred
-          close(actual, reference[[j]], s, info)
-          if (cell$post == "isotonic_numeric") close(actual, reference[[j]], 1, info)
+          expect_close(actual, reference[[j]], s, info)
+          if (cell$post == "isotonic_numeric") expect_close(actual, reference[[j]], 1, info)
         }
-        close(predict(state$models[[id]], new)$.pred, rowMeans(do.call(cbind, reference)), s, info)
+        expect_close(predict(state$models[[id]], new)$.pred, rowMeans(do.call(cbind, reference)), s, info)
       }
       for (id in sources) {
         ps <- plans(id); C <- ps[[1L]]$C
         expected <- rowMeans(do.call(cbind, lapply(ps, public, data = d[C, ], method = cell$post)))
-        close(state$calibration[[id]]$prediction, expected, s, info)
+        expect_close(state$calibration[[id]]$prediction, expected, s, info)
       }
       # Freeze exact composition inputs at the VA layer: last-bit mean changes
       # can move exact isotonic ties independently of the mean-layer tolerance.
@@ -120,11 +109,11 @@ testthat::test_that("16 numeric compositions preserve public postprocessors, VA 
       expected <- if (cross) predict(core, input, type = "details") else predict(core, input[, 1L])
       actual <- venn_abers_details(fit, new)
       if (cross) {
-        close(actual$prediction$.pred, expected$prediction$prediction, s, info)
-        for (column in c("lower", "upper")) close(actual$aggregate[[column]], expected$prediction[[column]], s, info)
+        expect_close(actual$prediction$.pred, expected$prediction$prediction, s, info)
+        for (column in c("lower", "upper")) expect_close(actual$aggregate[[column]], expected$prediction[[column]], s, info)
         for (id in sources) for (column in c("prediction", "lower", "upper"))
-          close(actual$details[actual$details$fold == id, column][[1L]], expected$folds[[id]][[column]], s, info)
-      } else close(as.matrix(actual$details[c("prediction", "lower", "upper")]), as.matrix(expected), s, info)
+          expect_close(actual$details[actual$details$fold == id, column][[1L]], expected$folds[[id]][[column]], s, info)
+      } else expect_close(as.matrix(actual$details[c("prediction", "lower", "upper")]), as.matrix(expected), s, info)
       testthat::expect_true(all(actual$details$postprocessing_input == "numeric"))
       testthat::expect_null(state$class_levels)
       audit$fits <- audit$posts <- 0L
@@ -136,7 +125,7 @@ testthat::test_that("16 numeric compositions preserve public postprocessors, VA 
         testthat::expect_named(small$prediction, ".pred")
         testthat::expect_identical(nrow(small$prediction), n)
         testthat::expect_identical(names(small$details), names(actual$details))
-        close(small$prediction$.pred, actual$prediction$.pred[seq_len(n)], s, info)
+        expect_close(small$prediction$.pred, actual$prediction$.pred[seq_len(n)], s, info)
       }
       testthat::expect_identical(c(audit$fits, audit$posts), c(0L, 0L))
       for (type in c("conf_int", "pred_int")) testthat::expect_error(predict(fit, new, type = type),
@@ -147,7 +136,7 @@ testthat::test_that("16 numeric compositions preserve public postprocessors, VA 
 
 testthat::test_that("full numeric compositions relearn F from C while excluding C from its source learning", {
   skip_if_no_integration("tailor", "probably")
-  d <- regression_composition_data(); base <- regression_composition_base(d)
+  d <- sine_regression_data(); base <- sine_regression_base(d)
   held <- list(73:96, 1:36, 37:72)
   learned <- function(state) {
     model <- state$models$Full1
@@ -185,7 +174,7 @@ testthat::test_that("full numeric compositions relearn F from C while excluding 
 
 testthat::test_that("isotonic holdouts keep predictor and truth mutations within B P and C roles", {
   skip_if_no_integration()
-  d <- regression_composition_data(); base <- regression_composition_base(d)
+  d <- sine_regression_data(); base <- sine_regression_base(d)
   for (method in c("inductive", "cross")) {
     va <- function(data) {
       splits <- lapply(list(1:32, 33:64, 65:96), function(C)
@@ -216,7 +205,7 @@ testthat::test_that("isotonic holdouts keep predictor and truth mutations within
 
 testthat::test_that("final numeric postprocessor failures abort after successful sources without fallback", {
   skip_if_no_integration("tailor", "probably")
-  d <- regression_composition_data(); base <- regression_composition_base(d)
+  d <- sine_regression_data(); base <- sine_regression_base(d)
   linear <- probably::cal_estimate_linear; isotonic <- stats::isoreg
   calls <- 0L; fail <- 0L
   testthat::local_mocked_bindings(cal_estimate_linear = function(...) {
@@ -245,7 +234,7 @@ testthat::test_that("final numeric postprocessor failures abort after successful
 
 testthat::test_that("16 numeric compositions restore saved outer states and reproduce on two workers", {
   skip_if_no_integration("tailor", "probably", "tune", "yardstick", "future")
-  d <- regression_composition_data(); base <- regression_composition_base(d)
+  d <- sine_regression_data(); base <- sine_regression_base(d)
   new <- d[1:7, c("x", "z")]
   snapshot <- function(fit, new, schema) lapply(c(0L, 1L, 7L), function(n) {
     batch <- new[seq_len(n), , drop = FALSE]
@@ -267,14 +256,14 @@ testthat::test_that("16 numeric compositions restore saved outer states and repr
   saved <- tempfile(fileext = ".rds")
   on.exit(unlink(saved), add = TRUE)
   saveRDS(records, saved)
-  guarded <- c(workflows = "fit.workflow", recipes = "prep.recipe", tailor = "fit.tailor", stats = "isoreg")
   output <- run_vennabers_process(c(
     paste0("records <- readRDS(", deparse(saved), ")"),
-    sprintf("trace('%s', where = asNamespace('%s'), tracer = quote(stop('Unexpected learning')), print = FALSE)", guarded, names(guarded)),
+    "unblock <- block_calls(c(workflows = 'fit.workflow', recipes = 'prep.recipe', tailor = 'fit.tailor', stats = 'isoreg',",
+    "  vennabers = '.venn_abers_regression', rsample = 'initial_split', rsample = 'vfold_cv'))",
     "for (s in records) stopifnot(identical(s$expected, lapply(tune::collect_extracts(s$replay$evaluation)$.extracts, s$snapshot, new = s$replay$new, schema = NULL)))",
-    sprintf("untrace('%s', where = asNamespace('%s'))", guarded, names(guarded)),
+    "unblock()",
     "for (s in records) {",
-    worker_replay(metrics, packages, character()),
+    worker_replay(metrics, packages),
     "}",
     "cat('replayed', length(records), 'numeric compositions\\n')"
   ))

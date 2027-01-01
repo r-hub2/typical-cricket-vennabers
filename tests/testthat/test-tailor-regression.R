@@ -1,11 +1,6 @@
 testthat::test_that("linear Tailor preserves public workflow and IVAR/CVAR parity across scales", {
   skip_if_no_integration("tailor", "probably")
   # Predeclared positive scale s is the unit multiplier, independent of results.
-  close <- function(actual, expected, s) {
-    testthat::expect_identical(dim(actual), dim(expected))
-    testthat::expect_true(all(is.finite(actual)) && all(is.finite(expected)))
-    testthat::expect_true(all(abs(actual - expected) <= 1e-10 * s + 1e-10 * abs(expected)))
-  }
   calls <- new.env(); calls$n <- 0L
   original <- getS3method("predict", "workflow", envir = asNamespace("workflows"))
   counted <- function(object, ...) {
@@ -36,8 +31,8 @@ testthat::test_that("linear Tailor preserves public workflow and IVAR/CVAR parit
         held[[id]] <- predict(ref, d[p$C, ])$.pred
         new[[id]] <- predict(ref, d)$.pred
         truth[[id]] <- d$truth[p$C]; ids[[id]] <- rep(id, length(p$C))
-        close(held[[id]], state$calibration[[id]]$prediction, s)
-        close(new[[id]], predict(state$models[[id]], d)$.pred, s)
+        expect_close(held[[id]], state$calibration[[id]]$prediction, s)
+        expect_close(new[[id]], predict(state$models[[id]], d)$.pred, s)
         testthat::expect_identical(p$rank, 2L)
         testthat::expect_identical(p$input, "numeric")
         testthat::expect_setequal(c(p$B, p$P), p$Q)
@@ -55,17 +50,17 @@ testthat::test_that("linear Tailor preserves public workflow and IVAR/CVAR parit
       testthat::expect_null(state$class_levels)
       testthat::expect_identical(actual$prediction, predict(fit, d["x"]))
       if (method == "cross") {
-        close(actual$prediction$.pred, expected$prediction$prediction, s)
-        close(as.matrix(actual$aggregate[c("lower", "upper")]), as.matrix(expected$prediction[c("lower", "upper")]), s)
-        for (id in names(expected$folds)) close(as.matrix(actual$details[actual$details$fold == id,
+        expect_close(actual$prediction$.pred, expected$prediction$prediction, s)
+        expect_close(as.matrix(actual$aggregate[c("lower", "upper")]), as.matrix(expected$prediction[c("lower", "upper")]), s)
+        for (id in names(expected$folds)) expect_close(as.matrix(actual$details[actual$details$fold == id,
           c("prediction", "lower", "upper")]), as.matrix(expected$folds[[id]]), s)
         # Independent equal-weight means for points and both bounds, despite unequal C sizes.
         for (column in c("prediction", "lower", "upper")) {
           mean <- rowMeans(vapply(expected$folds, `[[`, numeric(nrow(d)), column))
           value <- if (column == "prediction") actual$prediction$.pred else actual$aggregate[[column]]
-          close(value, mean, s)
+          expect_close(value, mean, s)
         }
-      } else close(as.matrix(actual$details[c("prediction", "lower", "upper")]), as.matrix(expected), s)
+      } else expect_close(as.matrix(actual$details[c("prediction", "lower", "upper")]), as.matrix(expected), s)
       # Rows of d are calibration points, so their scores are knots, where BLAS
       # rounding that depends on the row count (ATLAS) moves them across the step.
       query <- data.frame(x = .5)
@@ -76,7 +71,7 @@ testthat::test_that("linear Tailor preserves public workflow and IVAR/CVAR parit
         testthat::expect_identical(calls$n, if (n) length(state$models) else 0L)
         testthat::expect_identical(names(small$details), names(actual$details))
         testthat::expect_identical(nrow(small$prediction), n)
-        if (n) close(small$prediction$.pred, batch, s)
+        if (n) expect_close(small$prediction$.pred, batch, s)
       }
       for (type in c("conf_int", "pred_int")) testthat::expect_error(predict(fit, d, type = type),
         "`type` must be one of: numeric.", fixed = TRUE)

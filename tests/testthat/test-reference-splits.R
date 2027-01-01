@@ -1,11 +1,5 @@
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-source("helper-helpers.R", local = TRUE)
-
-error <- function(expr, text) {
-  e <- tryCatch(suppressWarnings(force(expr)), error = identity)
-  stopifnot(inherits(e, "error"), grepl(text, conditionMessage(e), fixed = TRUE))
-}
 
 block_partition <- function(data, held = list(1:20, 21:40, 41:60)) {
   rsample::manual_rset(lapply(held, function(h) rsample::make_splits(
@@ -81,9 +75,9 @@ testthat::test_that("ordered holdouts and their invalid sizes follow the literal
   for (case in list(list(0, "calibration_prop > 0"), list(1, "calibration_prop < 1"),
                     list(NA_real_, "is.finite(calibration_prop)"), list(Inf, "is.finite(calibration_prop)"),
                     list(.99, "cut >= 1L"), list(c(.1, .2), "length(calibration_prop) == 1L"))) {
-    error(ordered(small, case[[1L]]), case[[2L]])
+    expect_error_text(ordered(small, case[[1L]]), case[[2L]])
   }
-  error(ordered(small[1, , drop = FALSE]), "cut >= 1L")
+  expect_error_text(ordered(small[1, , drop = FALSE]), "cut >= 1L")
   testthat::expect_true(TRUE)
 })
 
@@ -181,7 +175,7 @@ testthat::test_that("changed held truth reaches the calibrator but not the match
               identical(workflows::extract_recipe(state$models[[1L]])$steps,
                         workflows::extract_recipe(changed_state$models[[1L]])$steps),
               !identical(state$calibrator, changed_state$calibrator))
-    error(generics::fit(make_model(method, prepared), changed), "No prepared plan matches the local selected raw data.")
+    expect_error_text(generics::fit(make_model(method, prepared), changed), "No prepared plan matches the local selected raw data.")
     # Full transfer keeps the matched held-out values and calibrators; only its
     # extra Full1 fit learns the complete local domain, changed held truth included.
     before <- counts$fits
@@ -246,34 +240,34 @@ testthat::test_that("invalid plans fail before learning and a failed fit is not 
       bad <- plan
       # A forward-style analysis prefix is not the exact third-fold complement.
       bad$splits[[3L]]$in_id <- 1:10
-      error(generics::fit(make_model(method, bad), development),
+      expect_error_text(generics::fit(make_model(method, bad), development),
         "Block3 must partition all rows into nonempty, disjoint training and calibration positions")
       for (held in list(list(1:20, 20:40, 41:60), list(1:20, 22:40, 41:60),
                         list(1:20, 21:40, 21:40))) {
-        error(generics::fit(make_model(method, block_partition(development, held)), development),
+        expect_error_text(generics::fit(make_model(method, block_partition(development, held)), development),
           "Cross assessment folds must partition every local row exactly once.")
       }
     } else {
       bad <- plan
       bad$in_id <- integer()
-      error(generics::fit(make_model(method, bad), development),
+      expect_error_text(generics::fit(make_model(method, bad), development),
         "Inductive1 must partition all rows into nonempty, disjoint training and calibration positions")
     }
     if (regression) {
       too_small <- if (method == "inductive") ordered(development, .02) else
         block_partition(development, list(1:2, 3:30, 31:60))
-      error(generics::fit(make_model(method, too_small), development), "calibration size 2")
+      expect_error_text(generics::fit(make_model(method, too_small), development), "calibration size 2")
     } else {
       missing <- development
       missing$truth[] <- levels(data$truth)[1L]
-      error(generics::fit(make_model(method, resolve), missing),
+      expect_error_text(generics::fit(make_model(method, resolve), missing),
         "Outcome 'truth' must contain all classes in the development data.")
       if (kind != "binary") {
         absent <- development
         absent$truth[state$folds[[1L]]$assessment] <- levels(data$truth)[1L]
         if (method == "inductive" || kind == "ovo") {
-          error(generics::fit(make_model(method, resolve), absent),
-                if (method == "inductive") "Every class in `truth` must be observed in the calibration set" else "Empty calibration for pair [b, c] in fold [Block1].")
+          expect_error_text(generics::fit(make_model(method, resolve), absent),
+                            if (method == "inductive") "Every class in `truth` must be observed in the calibration set" else "Empty calibration for pair [b, c] in fold [Block1].")
         }
       }
     }
@@ -281,7 +275,7 @@ testthat::test_that("invalid plans fail before learning and a failed fit is not 
     failed_base <- workflows::update_model(base, parsnip::set_engine(spec, "reference", fail = TRUE))
     failed_model <- do.call(calibrated_workflow, c(list(workflow = failed_base,
       outcome = "truth", method = method, splits = plan), options))
-    error(generics::fit(failed_model, development), paste0(names(state$folds)[1L],
+    expect_error_text(generics::fit(failed_model, development), paste0(names(state$folds)[1L],
       " base workflow training: instrumented untrainable base model"))
     stopifnot(counts$fits == before + 1L) # No retry, reshuffle or ensemble reduction.
   }

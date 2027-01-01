@@ -1,10 +1,6 @@
 testthat::test_that("CORP reliability diagrams and Brier score decompositions", {
 library(vennabers)
 source(system.file("examples", "assertions.R", package = "vennabers"), local = TRUE)
-error <- function(expr, pattern) {
-  result <- tryCatch({force(expr); NULL}, error = identity)
-  stopifnot(inherits(result, "error"), grepl(pattern, conditionMessage(result), fixed = TRUE))
-}
 path <- tempfile(fileext = ".pdf")
 grDevices::pdf(path)
 on.exit({ grDevices::dev.off(); unlink(path) })
@@ -103,45 +99,45 @@ corp_decomposition_plot(truth, probability, ylim = c(0, 2))
 assert_conditions(identical(graphics::par("usr")[4], 2))
 
 # A failing draw restores the grid as well.
-error(corp_plot(truth, probability, band = "none", ylim = "bad"), "'ylim'")
+expect_error_text(corp_plot(truth, probability, band = "none", ylim = "bad"), "'ylim'")
 assert_conditions(identical(graphics::par("mfrow"), layout))
 
 # Inputs follow the scoring contract and its messages, without `na.rm`.
 for (fun in list(function(...) corp_plot(..., band = "none"), corp_decomposition_plot)) {
-  error(fun(c(0, 2), c(.1, .2)), "`truth` must be a logical or numeric vector containing only 0 and 1.")
-  error(fun(c(0, NA), c(.1, .2)), "`truth` must be a logical or numeric vector containing only 0 and 1.")
-  error(fun(numeric(), numeric()), "`truth` must be non-empty.")
-  error(fun(c(0, 1), c(.1, 1.2)), "`probability` must be a numeric vector of finite values between 0 and 1.")
-  error(fun(c(0, 1), c(.1, NA)), "`probability` must be a numeric vector of finite values between 0 and 1.")
-  error(fun(c(0, 1), .1), "`probability` must have the same length as `truth`.")
-  error(fun(factor(c("a", NA)), probability[1:2, ]), "`truth` must be a non-empty factor")
-  error(fun(truth, unname(probability)), "`probability` column names must be non-empty, unique, and match the classes.")
-  error(fun(truth, probability[-1L, ]), "`probability` must have one row per `truth` value.")
-  error(fun(truth, probability * 2), "`probability` must be a numeric matrix of finite values between 0 and 1.")
+  expect_error_text(fun(c(0, 2), c(.1, .2)), "`truth` must be a logical or numeric vector containing only 0 and 1.")
+  expect_error_text(fun(c(0, NA), c(.1, .2)), "`truth` must be a logical or numeric vector containing only 0 and 1.")
+  expect_error_text(fun(numeric(), numeric()), "`truth` must be non-empty.")
+  expect_error_text(fun(c(0, 1), c(.1, 1.2)), "`probability` must be a numeric vector of finite values between 0 and 1.")
+  expect_error_text(fun(c(0, 1), c(.1, NA)), "`probability` must be a numeric vector of finite values between 0 and 1.")
+  expect_error_text(fun(c(0, 1), .1), "`probability` must have the same length as `truth`.")
+  expect_error_text(fun(factor(c("a", NA)), probability[1:2, ]), "`truth` must be a non-empty factor")
+  expect_error_text(fun(truth, unname(probability)), "`probability` column names must be non-empty, unique, and match the classes.")
+  expect_error_text(fun(truth, probability[-1L, ]), "`probability` must have one row per `truth` value.")
+  expect_error_text(fun(truth, probability * 2), "`probability` must be a numeric matrix of finite values between 0 and 1.")
 }
 
 # Every control is validated, also without a band.
 for (bad in list("bootstrap", c("none", "confidence"), NA_character_, 1)) {
-  error(corp_plot(c(0, 1), c(.1, .2), band = bad), "`band` must be one of: consistency, confidence, none.")
+  expect_error_text(corp_plot(c(0, 1), c(.1, .2), band = bad), "`band` must be one of: consistency, confidence, none.")
 }
 for (bad in list(0, 1, -.1, NA_real_, c(.8, .9), "0.9", Inf)) {
-  error(corp_plot(c(0, 1), c(.1, .2), band = "none", level = bad),
-        "`level` must be one number strictly between 0 and 1.")
+  expect_error_text(corp_plot(c(0, 1), c(.1, .2), band = "none", level = bad),
+                    "`level` must be one number strictly between 0 and 1.")
 }
 for (bad in list(0, 1.5, -1, NA_real_, c(1000, 2000), "1000", Inf)) {
-  error(corp_plot(c(0, 1), c(.1, .2), band = "none", replicates = bad),
-        "`replicates` must be one finite whole number of at least 1.")
+  expect_error_text(corp_plot(c(0, 1), c(.1, .2), band = "none", replicates = bad),
+                    "`replicates` must be one finite whole number of at least 1.")
 }
 for (case in list(c(19, .9), c(1000, .999), c(1, .5))) {
-  error(corp_plot(c(0, 1), c(.1, .2), band = "none", replicates = case[1L], level = case[2L]),
-        "`replicates * (1 - level) / 2` must be at least 1; increase `replicates` or lower `level`.")
+  expect_error_text(corp_plot(c(0, 1), c(.1, .2), band = "none", replicates = case[1L], level = case[2L]),
+                    "`replicates * (1 - level) / 2` must be at least 1; increase `replicates` or lower `level`.")
 }
 # Exactly one replicate beyond each quantile is enough.
 assert_conditions(nrow(corp_plot(c(0, 1), c(.1, .2), band = "none", replicates = 20)) == 2L,
                   nrow(corp_plot(c(0, 1), c(.1, .2), band = "none", replicates = 2000, level = .999)) == 2L)
 for (bad in list(1.5, NA_real_, c(1, 2), "1", .Machine$integer.max + 1, -.Machine$integer.max - 1)) {
-  error(corp_plot(c(0, 1), c(.1, .2), band = "none", seed = bad),
-        "`seed` must be NULL or one integer in R's seed range.")
+  expect_error_text(corp_plot(c(0, 1), c(.1, .2), band = "none", seed = bad),
+                    "`seed` must be NULL or one integer in R's seed range.")
 }
 
 # Bands: limits in [0, 1] around the estimate, one row per unique

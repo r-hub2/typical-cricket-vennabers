@@ -100,7 +100,7 @@ testthat::test_that("stochastic pair fits are independent of Cartesian candidate
   fit_base <- vennabers:::.fit_base_model
   base_probability <- vennabers:::.base_probability
   testthat::local_mocked_bindings(
-    .fit_base_model = function(workflow, data, counter) {
+    .fit_base_model = function(workflow, data, counter, weights = NULL) {
       fitted <- fit_base(workflow, data, counter)
       # Simulate an engine whose parameter choice changes its RNG consumption.
       attr(fitted, "draw") <- tail(runif(ncol(workflows::extract_mold(fitted)$predictors)), 1L)

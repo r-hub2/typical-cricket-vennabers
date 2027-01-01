@@ -320,9 +320,10 @@ testthat::test_that("regression selection stays inside outer training and surviv
   saveRDS(list(fitted = fitted, data = data, prediction = predict(fitted, data),
     candidates = venn_abers_tuning(fitted)$calibration$candidates), saved)
   run_vennabers_process(c(
+    "loadNamespace('workflows')",
     paste0("saved <- readRDS(", deparse(saved), ")"),
-    'trace("tune_grid", where = asNamespace("tune"), tracer = quote(stop("Unexpected search")), print = FALSE)',
-    'trace("fit.workflow", where = asNamespace("workflows"), tracer = quote(stop("Unexpected fit")), print = FALSE)',
+    "block_calls(c(workflows = 'fit.workflow', vennabers = '.venn_abers_regression',",
+    "  rsample = 'initial_split', rsample = 'vfold_cv', tune = 'tune_grid'))",
     'stopifnot(identical(predict(saved$fitted, saved$data), saved$prediction),',
     '  identical(venn_abers_tuning(saved$fitted)$calibration$candidates, saved$candidates))'
   ))

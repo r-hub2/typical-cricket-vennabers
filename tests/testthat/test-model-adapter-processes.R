@@ -17,17 +17,18 @@ testthat::test_that("adapter fits restore in fresh processes and replay on outer
     # Fresh process with only vennabers attached: no learning, every output identical.
     saveRDS(list(fit = e$fit, new = e$new, expected = snapshot(e$fit, e$new), snapshot = snapshot), saved)
     run_vennabers_process(c(paste0("s <- readRDS(", deparse(saved), ")"),
-      "guard <- function(...) stop('Unexpected learning')",
-      "registerS3method('fit', 'workflow', guard, envir = asNamespace('generics'))",
-      "for (f in c('venn_abers', 'venn_abers_regression', 'cross_venn_abers', 'cross_venn_abers_regression')) trace(f, where = asNamespace('vennabers'), tracer = quote(guard()), print = FALSE)",
-      "trace('prep.recipe', where = asNamespace('recipes'), tracer = quote(guard()), print = FALSE)",
+      "block_calls(c(workflows = 'fit.workflow', recipes = 'prep.recipe', vennabers = 'venn_abers', vennabers = '.venn_abers_regression',",
+      "  rsample = 'initial_split', rsample = 'vfold_cv', tune = 'tune_grid'))",
       "stopifnot(identical(s$snapshot(s$fit, s$new), s$expected))"), info = case)
     if (!packages_available("future")) next
     # Two multisession workers refit the calibrated adapter workflow per outer fold.
     outer <- withr::with_seed(93, rsample::vfold_cv(e$data, v = 2))
     metrics <- if (case == "regression") "yardstick::metric_set(yardstick::rmse)" else "yardstick::metric_set(yardstick::mn_log_loss)"
     saveRDS(list(snapshot = snapshot, replay = list(model = e$model, outer = outer, new = e$new, schema = NULL)), saved)
-    run_guarded_replay(saved, metrics, c("vennabers", "recipes", "nnet"), info = case)
+    run_guarded_replay(saved, metrics, c("vennabers", "recipes", "nnet"), info = case,
+      blocked = c(workflows = "fit.workflow", recipes = "prep.recipe", tailor = "fit.tailor", stats = "isoreg",
+        vennabers = "venn_abers", vennabers = ".venn_abers_regression", rsample = "initial_split", rsample = "vfold_cv",
+        tune = "tune_grid", tune = "tune_bayes"))
   }
   skip_if_no_packages("future")
 })

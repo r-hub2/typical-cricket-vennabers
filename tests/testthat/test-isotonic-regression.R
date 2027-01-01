@@ -61,8 +61,6 @@ testthat::test_that("isotonic accepts two P rows, one support and arbitrary nume
 
 testthat::test_that("CVAR consumes separately learned isotonic workflow outputs", {
   skip_if_no_integration()
-  close <- function(actual, expected, scale) testthat::expect_true(all(
-    abs(actual - expected) <= 1e-10 * scale + 1e-10 * abs(expected)))
   for (scale in c(1e-9, 1, 1e9)) for (option in list(list(m = 1), list(epsilon = .5))) {
     d <- data.frame(x = sin(1:80), truth = scale * (10 + 3 * sin(1:80) + cos(1:80)))
     base <- workflows::workflow() |> workflows::add_formula(truth ~ x) |>
@@ -85,17 +83,17 @@ testthat::test_that("CVAR consumes separately learned isotonic workflow outputs"
       new[[id]] <- reference(d["x"])
       truth[[id]] <- d$truth[plan$C]
       ids[[id]] <- rep(id, length(plan$C))
-      close(state$calibration[[id]]$prediction, held[[id]], scale)
-      close(predict(state$models[[id]], d["x"])$.pred, new[[id]], scale)
+      expect_close(state$calibration[[id]]$prediction, held[[id]], scale)
+      expect_close(predict(state$models[[id]], d["x"])$.pred, new[[id]], scale)
     }
     core <- do.call(cross_venn_abers_regression, c(list(truth = unlist(truth),
       prediction = unlist(held), fold = unlist(ids)), option))
     expected <- predict(core, do.call(cbind, new), type = "details")
     actual <- venn_abers_details(fit, d["x"])
-    close(actual$prediction$.pred, expected$prediction$prediction, scale)
-    for (column in c("lower", "upper")) close(actual$aggregate[[column]], expected$prediction[[column]], scale)
+    expect_close(actual$prediction$.pred, expected$prediction$prediction, scale)
+    for (column in c("lower", "upper")) expect_close(actual$aggregate[[column]], expected$prediction[[column]], scale)
     for (id in names(expected$folds)) for (column in c("prediction", "lower", "upper")) {
-      close(actual$details[actual$details$fold == id, column][[1L]], expected$folds[[id]][[column]], scale)
+      expect_close(actual$details[actual$details$fold == id, column][[1L]], expected$folds[[id]][[column]], scale)
     }
     testthat::expect_identical(actual$prediction, predict(fit, d["x"]))
   }

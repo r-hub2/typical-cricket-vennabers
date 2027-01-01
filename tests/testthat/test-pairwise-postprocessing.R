@@ -9,7 +9,7 @@ testthat::test_that("pairwise postprocessing agrees with independent binary fits
     workflows::add_model(parsnip::logistic_reg(engine = "glm"))
   va <- function(data) rsample::make_splits(list(analysis = seq_len(floor(nrow(data) * .75)),
     assessment = seq.int(floor(nrow(data) * .75) + 1L, nrow(data))), data)
-  for (k in 2:4) for (kind in c("tailor_logistic", "probability", "glm_link"))
+  for (k in 2:4) for (kind in c("tailor_logistic", "probability", "glm_link", "probability_logit"))
     for (strategy in c("holdout", "ensemble")) for (method in c("inductive", "cross")) {
     local_data <- droplevels(d[d$truth %in% levels(d$truth)[seq_len(k)], ])
     post <- list(method = if (kind == "tailor_logistic") kind else "sigmoid", strategy = strategy)
@@ -58,7 +58,7 @@ testthat::test_that("pairwise postprocessing agrees with independent binary fits
         if (method == "cross") do.call(cbind, predicted) else predicted[[1]], loss = loss)$probability
     }
     for (loss in names(q)) testthat::expect_equal(unname(as.matrix(predict(fit, new, type = "prob", loss = loss))),
-      unname(reference$couple(do.call(cbind, q[[loss]]), levels(local_data$truth))), tolerance = 1e-10)
+      unname(couple_reference(do.call(cbind, q[[loss]]), levels(local_data$truth))), tolerance = 1e-10)
   }
 })
 

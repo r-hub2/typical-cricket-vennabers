@@ -1,9 +1,11 @@
 # Public only as a parsnip engine entry point; use calibrated_workflow().
 #' @export
-fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
+fit_vennabers <- function(x, y, base_workflow, outcome, parameters, weights = NULL, ...) {
   .validate_dots(...)
-  if (inherits(parameters, "vennabers_adapter_callbacks")) return(.fit_model_adapter(x, y, parameters))
-  raw <- .calibrated_fit_data(x, y, base_workflow, outcome, parameters)
+  if (inherits(parameters, "vennabers_adapter_callbacks")) return(.fit_model_adapter(x, y, parameters, weights))
+  .check_base_workflow(base_workflow, outcome, parameters$requested)
+  raw <- .calibrated_fit_data(x, y, outcome, parameters)
+  .validate_case_weights(weights, base_workflow, names(x), parameters)
   settings <- parameters$requested
   if (!is.null(settings$seed)) .local_seed(settings$seed)
   counter <- NULL
@@ -16,10 +18,11 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
     identical(settings$tuning$strategy, "joint") && !is.null(settings$tuning$model)
   grid_joint <- joint_pairwise && .pairwise_grid_joint(settings$tuning, TRUE, settings$postprocessing)
   if (!is.null(settings$tuning$calibration) || joint_pairwise) {
-    chosen <- if (grid_joint) .choose_pairwise_joint(raw, base_workflow, outcome, parameters, counter) else
-      if (!is.null(settings$tuning$calibration)) .choose_calibration(raw, base_workflow, outcome, parameters, counter) else
-        .assess_pairwise_joint(raw, base_workflow, outcome, parameters, counter)
+    chosen <- if (grid_joint) .choose_pairwise_joint(raw, base_workflow, outcome, parameters, counter, weights) else
+      if (!is.null(settings$tuning$calibration)) .choose_calibration(raw, base_workflow, outcome, parameters, counter, weights) else
+        .assess_pairwise_joint(raw, base_workflow, outcome, parameters, counter, weights)
     raw <- chosen$data
+    weights <- chosen$weights
     parameters$requested <- chosen$settings
     plan <- .model_tuning_plan(chosen$settings, counter, chosen$pairs, chosen$pair_grid_id)
     plan$config <- settings$tuning
@@ -29,18 +32,25 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
       stop("Final fit F must contain every class after the S/F split.", call. = FALSE)
     }
   }
-  .fit_calibrated_components(base_workflow, raw, outcome, parameters, plan)
+  .fit_calibrated_components(base_workflow, raw, outcome, parameters, plan, weights)
 }
 
-.calibrated_fit_data <- function(x, y, base_workflow, outcome, parameters) {
+# Runs once per fit, before its first base fit. The candidates of its searches
+# are not checked again: they differ from this workflow only in the values of the
+# placeholders that a search resolves, and any other placeholder stops here.
+.check_base_workflow <- function(base_workflow, outcome, settings) {
   .integration_packages()
-  settings <- parameters$requested
   # A saved specification can be fitted in a session without its optional packages.
   if (!is.null(settings$tuning)) .tuning_packages()
   .postprocessing_packages(settings$postprocessing)
-  regression <- settings$mode == "regression"
   .validate_base_workflow(base_workflow, outcome, settings$classification,
-                          allow_tune = !is.null(settings$tuning$model), postprocessing = settings$postprocessing)
+                          searched = as.character(settings$tuning$model$ids), postprocessing = settings$postprocessing)
+}
+
+# The checked data of a fit or of one candidate, whose rows are a resample.
+.calibrated_fit_data <- function(x, y, outcome, parameters) {
+  settings <- parameters$requested
+  regression <- settings$mode == "regression"
   .validate_names(names(x), "input column")
   if (is.data.frame(y) && ncol(y) == 1L) y <- y[[1L]]
   classes <- .validate_truth(y, outcome, settings$classification, settings$mode)
@@ -58,7 +68,7 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
 
 # Both public fits and proxy candidates enter here with model selection resolved
 # to local searches or fixed pair values; this fitter never selects calibration.
-.fit_calibrated_components <- function(base_workflow, raw, outcome, parameters, tuning_plan) {
+.fit_calibrated_components <- function(base_workflow, raw, outcome, parameters, tuning_plan, weights = NULL) {
   settings <- parameters$requested
   regression <- settings$mode == "regression"
   multiclass <- !regression && settings$classification != "binary"
@@ -67,7 +77,7 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
   predictors <- setdiff(names(raw), outcome)
   pre <- workflows::extract_preprocessor(base_workflow)
   if (inherits(pre, "workflow_variables") &&
-      !identical(names(tidyselect::eval_select(pre$outcomes, raw)), outcome)) {
+      !identical(names(tidyselect::eval_select(.variables_outcomes(pre), raw)), outcome)) {
     stop("Base workflow outcome must be ", sQuote(outcome), ".", call. = FALSE)
   }
   effective <- settings
@@ -104,9 +114,9 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
       function(p) as.character(utils::packageVersion(p)), ""))
   }
   if (identical(settings$model_training, "pairwise")) {
-    return(.fit_pairwise(base_workflow, raw, state, tuning_plan))
+    return(.fit_pairwise(base_workflow, raw, state, tuning_plan, weights))
   }
-  domain <- list(data = raw, workflow = base_workflow, plan = settings$splits,
+  domain <- list(data = raw, weights = weights, workflow = base_workflow, plan = settings$splits,
     schema = parameters$schema,
     outcome = outcome, strata = effective$strata, classes = classes, event = event, y = y,
     # After calibration selection, the local rows are the final-fit F.
@@ -133,6 +143,8 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
   if (!is.null(settings$postprocessing)) {
     state$postprocessing <- component$postprocessing
   }
+  # Only a weighted fit has this field.
+  if (!is.null(weights)) state$case_weights <- .case_weights_note(result$fitted, weights)
   if (!is.null(state$tuning)) {
     state$tuning$models <- component$model_selection
     state$tuning$sources <- component$sources
@@ -214,6 +226,7 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
       folds[[fold_id]]$calibration_size <- length(folds[[fold_id]]$assessment)
     }
     if (pair && !cross) .pair_fold_classes(folds, local[[domain$outcome]])
+    .require_weighted_classes(folds, domain)
     task$folds(folds, domain$y, settings)
   })
 }
@@ -234,9 +247,11 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
     analysis <- folds[[id]]$analysis
     assessment <- folds[[id]]$assessment
     if (is.null(settings$postprocessing)) {
-      selected <- .choose_model(workflow, local[analysis, , drop = FALSE], domain, settings, tuning_plan, role = "source", id)
+      selected <- .choose_model(workflow, local[analysis, , drop = FALSE], domain, settings, tuning_plan, role = "source", id,
+                                weights = domain$weights[analysis])
       model_selection[id] <- list(selected$diagnostics)
-      models[[id]] <- tryCatch(.fit_base_model(selected$workflow, local[analysis, , drop = FALSE], tuning_plan$counter),
+      models[[id]] <- tryCatch(.fit_base_model(selected$workflow, local[analysis, , drop = FALSE], tuning_plan$counter,
+                                               domain$weights[analysis]),
         error = function(e) stop(.domain_label(domain, id), " base workflow training: ", conditionMessage(e), call. = FALSE))
     } else {
       # Each inner B selects its own settings; P and C never enter the search.
@@ -301,8 +316,8 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
   id <- utils::tail(make.unique(c(names(sources$folds), "Full1")), 1L)
   diagnostics <- NULL
   if (is.null(settings$postprocessing)) {
-    selected <- .choose_model(domain$workflow, local, domain, settings, tuning_plan, role = "full", id)
-    model <- tryCatch(.fit_base_model(selected$workflow, local, tuning_plan$counter),
+    selected <- .choose_model(domain$workflow, local, domain, settings, tuning_plan, role = "full", id, weights = domain$weights)
+    model <- tryCatch(.fit_base_model(selected$workflow, local, tuning_plan$counter, domain$weights),
       error = function(e) stop(.domain_label(domain, id), " base workflow training: ", conditionMessage(e), call. = FALSE))
     selection <- selected$diagnostics
   } else {
@@ -359,16 +374,26 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
   if (is.null(calibrator$folds)) points[[1L]] else stack(points)
 }
 
-# Per-fold binary or regression calibrators, named like the sources.
-.va_fold_calibrators <- function(calibrator, ids) {
-  if (is.null(calibrator$folds)) stats::setNames(list(calibrator), ids) else calibrator$calibrators
+# The calibrated prediction of a binary or regression calibrator from one
+# scoring of each source. With `details`, `folds` holds the same source values,
+# one long row per new row and fold, in fold order.
+.va_prediction <- function(calibrator, points, details, ...) {
+  newdata <- .va_newdata(calibrator, points, function(p) do.call(cbind, p))
+  cross <- !is.null(calibrator$folds)
+  result <- if (details && cross) stats::predict(calibrator, newdata, ..., type = "details") else
+    list(prediction = stats::predict(calibrator, newdata, ...))
+  if (!details) return(result)
+  folds <- if (cross) result$folds else stats::setNames(list(result$prediction), names(points))
+  # Only the binary cross core returns its folds as long rows already.
+  result$folds <- if (is.data.frame(folds)) folds else .fold_rows(folds)
+  result
 }
 
-# One long detail row per new row and fold, in fold order.
-.fold_details <- function(calibrators, points, ...) {
-  do.call(rbind, lapply(names(calibrators), function(id) {
-    n <- length(points[[id]])
-    data.frame(row = seq_len(n), fold = rep(id, n), stats::predict(calibrators[[id]], points[[id]], ...))
+# Long rows of a named list with one data frame per fold.
+.fold_rows <- function(folds) {
+  do.call(rbind, lapply(names(folds), function(id) {
+    n <- nrow(folds[[id]])
+    data.frame(row = seq_len(n), fold = rep(id, n), folds[[id]])
   }))
 }
 
@@ -382,13 +407,13 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
         unlist(lapply(records, `[[`, "probability"), use.names = FALSE), fold, precision = settings$precision)
   },
   predict = function(calibrator, points, details, classes, event, loss) {
-    probability <- stats::predict(calibrator, .va_newdata(calibrator, points, function(p) do.call(cbind, p)),
-                                  loss = loss)$probability
+    calibrated <- .va_prediction(calibrator, points, details, loss = loss)
+    probability <- calibrated$prediction$probability
     probabilities <- lapply(classes, function(cl) if (cl == event) probability else 1 - probability)
     names(probabilities) <- paste0(".pred_", classes)
     result <- list(prediction = tibble::as_tibble(probabilities, .name_repair = "minimal"))
     if (!details) return(result)
-    folds <- .fold_details(.va_fold_calibrators(calibrator, names(points)), points, loss = loss)
+    folds <- calibrated$folds
     folds$event_class <- rep(event, nrow(folds))
     result$details <- folds[c("row", "fold", "event_class", "lower", "upper", "probability")]
     result
@@ -410,8 +435,9 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
         precision = settings$precision, method = settings$classification)
   },
   predict = function(calibrator, points, details, classes, event, loss) {
-    result <- stats::predict(calibrator, .va_newdata(calibrator, points, identity), loss = loss, type = "details")
-    prediction <- result$prediction
+    result <- stats::predict(calibrator, .va_newdata(calibrator, points, identity), loss = loss,
+                             type = if (details) "details" else "response")
+    prediction <- if (details) result$prediction else result
     colnames(prediction) <- paste0(".pred_", classes)
     prediction <- tibble::as_tibble(prediction, .name_repair = "minimal")
     if (!details) return(list(prediction = prediction))
@@ -448,14 +474,14 @@ fit_vennabers <- function(x, y, base_workflow, outcome, parameters, ...) {
         inductive = .venn_abers_regression, cross = .cross_venn_abers_regression)
   },
   predict = function(calibrator, points, details, classes, event, loss) {
-    calibrated <- stats::predict(calibrator, .va_newdata(calibrator, points, function(p) do.call(cbind, p)))
-    result <- list(prediction = tibble::tibble(.pred = as.double(calibrated$prediction)))
+    calibrated <- .va_prediction(calibrator, points, details)
+    values <- calibrated$prediction
+    result <- list(prediction = tibble::tibble(.pred = as.double(values$prediction)))
     if (!details) return(result)
-    result$details <- .fold_details(.va_fold_calibrators(calibrator, names(points)), points)
+    result$details <- calibrated$folds
     # Only a cross core aggregates several folds into one pair of bounds per row.
     if (!is.null(calibrator$folds)) {
-      result$aggregate <- tibble::tibble(row = seq_len(nrow(calibrated)), lower = calibrated$lower,
-                                         upper = calibrated$upper)
+      result$aggregate <- tibble::tibble(row = seq_len(nrow(values)), lower = values$lower, upper = values$upper)
     }
     result
   },
